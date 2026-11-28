@@ -38,4 +38,4 @@
 
 - [x] 7.1 Run `cargo test` and `cargo clippy --all-targets -- -D warnings` and verify both pass.
 - [x] 7.2 Archive this change (`openspec archive redesign-release-governance`), run `core-ops-release prepare --base-ref <master>`, and verify that `Cargo.toml`/`Cargo.lock` declare `3.0.0`, that CHANGELOG has the `## [3.0.0]` section with this proposal's note, and that `core-ops-release validate --base-ref <master>` passes.
-- [ ] 7.3 After merge, confirm that `v3.0.0` was published by the new release job with no CI commit on master. Then remove the App bypass from the master ruleset and delete `APP_ID`/`APP_PRIVATE_KEY` (design Migration Plan step 3), and verify the next non-releasing merge succeeds without them.
+- [x] 7.3 After merge, confirm that `v3.0.0` was published by the new release job with no CI commit on master. Then remove the App bypass from the master ruleset and delete `APP_ID`/`APP_PRIVATE_KEY` (design Migration Plan step 3), and verify the next non-releasing merge succeeds without them.
