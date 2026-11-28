@@ -109,6 +109,8 @@ fn planning_and_tooling_paths_are_not_shipped_inputs() {
         "CHANGELOG.md",
         "AGENTS.md",
         "examples/01-caddy-whoami/README.md",
+        "flake.nix",
+        "flake.lock",
     ] {
         assert!(
             !is_shipped_input(path),
@@ -649,7 +651,7 @@ fn header_edits_are_allowed() {
 fn new_section_without_release_is_rejected() {
     let result = evaluate(&input(
         vec![],
-        vec![],
+        vec![archived("2026-12-01-docs", "none", None)],
         "2.2.4",
         changelog_with("2.2.5", &["X"]),
     ));

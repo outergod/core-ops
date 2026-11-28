@@ -6,7 +6,8 @@ context: |
   Binaries: core-ops (controller), core-ops-verify (VM verification harness),
   core-ops-release (release governance).
   Stack: clap 4, serde/serde_json/serde_yaml, miette, thiserror, tempfile.
-  Constitution (.specify/memory/constitution.md, read on demand): functional
+  OpenSpec comes from the dev shell (`nix develop`), pinned in flake.nix.
+  Constitution (docs/constitution.md, read on demand): functional
   core / imperative shell; declarative state is truth; simplicity; explicit
   effects and failure; idempotence; open standards; observability; safe
   defaults; conservative public evolution; tests define the contract;
@@ -20,3 +21,20 @@ rules:
       End with a `## Release` section containing `- Intent: none|patch|minor|major`
       and, for patch/minor/major, a single-line `- Note: <CHANGELOG entry>`.
       Use major when a public CLI, file format or contract is removed or renamed.
+  design:
+    - >-
+      Include a `## Constitution Check` section: one line per affected principle
+      (full text in docs/constitution.md), plus any exemption with justification.
+    - Record each decision with its alternatives and the rationale for rejecting them.
+  specs:
+    - >-
+      Requirement titles are stable identifiers, referenced in code and commits as
+      `<capability>/<Requirement title>`; change them only via RENAMED.
+  tasks:
+    - >-
+      Include a task for an accepted VM scenario under tests/fixtures/verification/scenarios/,
+      or record an exemption when no host-visible behavior changes.
+    - Include `cargo test` and `cargo clippy --all-targets -- -D warnings` as gates.
+    - >-
+      Close with `openspec archive <name>` in the PR, then
+      `core-ops-release prepare --base-ref origin/master` followed by `validate`.
