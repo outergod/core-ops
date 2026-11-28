@@ -11,7 +11,7 @@ fn changelog_uses_keep_a_changelog_structure() {
 
     assert!(contents.contains("# Changelog"));
     assert!(contents.contains("The format is based on Keep a Changelog"));
-    assert!(contents.contains("## [Unreleased]"));
+    assert!(!contents.contains("core-ops-release:start"), "managed markers are retired");
     assert!(contents.contains("## [0.6.0]"));
 }
 

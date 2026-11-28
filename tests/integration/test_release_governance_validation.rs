@@ -1,213 +1,258 @@
-use std::process::Command;
-
 use crate::integration::release_governance_support::{
-    add_fragment, head, init_repo, run_release_validate, run_release_validate_with_head_ref,
-    run_git, write_file,
+    add_active_change, add_archived_change, commit_all, failure_rules, head, init_repo, json,
+    run_git, run_release, run_release_prepare, run_release_validate,
+    run_release_validate_with_head_ref, stdout, write_file,
 };
-
-fn write_fragment_with_blank_summary(root: &std::path::Path, change_id: &str) {
-    write_file(
-        root,
-        &format!("changes/{change_id}.md"),
-        &format!(
-            "---\nchange_id: {change_id}\nrelease_intent: patch\nsummary: \"\"\nscope: governance\nrelease_preparation: false\n---\n"
-        ),
-    );
-}
-
-#[test]
-fn renaming_fragment_out_of_changes_is_not_treated_as_exempt() {
-    let repo = init_repo();
-
-    // Commit a fragment into the repo so it exists at the base ref.
-    add_fragment(repo.path(), "spec-011", "patch", "Initial fragment", false);
-    run_git(repo.path(), &["add", "changes/spec-011.md"]);
-    run_git(repo.path(), &["commit", "-m", "add fragment"]);
-    let base = head(repo.path());
-
-    // Rename the fragment out of changes/ — this removes a release-intent
-    // artifact. Without the fix this is invisible (destination is docs/*.md,
-    // which is exempt) and governance would pass as exempt.
-    std::fs::create_dir_all(repo.path().join("docs")).expect("create docs dir");
-    std::fs::rename(
-        repo.path().join("changes/spec-011.md"),
-        repo.path().join("docs/spec-011.md"),
-    )
-    .expect("rename fragment");
-    run_git(repo.path(), &["add", "."]);
-    run_git(repo.path(), &["commit", "-m", "move fragment to docs"]);
-    let head_ref = head(repo.path());
-
-    let output = run_release_validate_with_head_ref(repo.path(), &base, &head_ref, false);
-    assert!(
-        !output.status.success(),
-        "renaming a fragment out of changes/ must not pass governance as exempt"
-    );
-}
 
 #[test]
 fn head_ref_without_base_ref_is_rejected() {
     let repo = init_repo();
-
-    let output = Command::new(env!("CARGO_BIN_EXE_core-ops-release"))
-        .current_dir(repo.path())
-        .arg("validate")
-        .arg("--repo-root")
-        .arg(repo.path())
-        .arg("--head-ref")
-        .arg("HEAD")
-        .output()
-        .expect("run validate");
-
+    let root = repo.path().to_str().unwrap();
+    let output = run_release(
+        repo.path(),
+        &["validate", "--repo-root", root, "--head-ref", "HEAD"],
+    );
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains("--head-ref requires --base-ref"),
-        "expected rejection message, got: {stderr}"
+        "got: {stderr}"
     );
+}
+
+#[test]
+fn source_change_without_releasing_change_lists_the_path() {
+    let repo = init_repo();
+    let base = head(repo.path());
+    write_file(
+        repo.path(),
+        "src/lib.rs",
+        "pub fn baseline() -> &'static str { \"changed\" }\n",
+    );
+
+    let output = run_release_validate(repo.path(), &base, false);
+    assert!(!output.status.success());
+    let text = stdout(&output);
+    assert!(text.contains("shipped_input_without_release"), "{text}");
+    assert!(text.contains("src/lib.rs"), "{text}");
+}
+
+#[test]
+fn active_change_does_not_count() {
+    let repo = init_repo();
+    let base = head(repo.path());
+    write_file(
+        repo.path(),
+        "src/lib.rs",
+        "pub fn baseline() -> &'static str { \"changed\" }\n",
+    );
+    add_active_change(repo.path(), "add-x", "minor", Some("Add X"));
+
+    let output = run_release_validate(repo.path(), &base, true);
+    assert!(!output.status.success());
+    let parsed = json(&output);
+    assert_eq!(failure_rules(&parsed), ["shipped_input_without_release"]);
+    let message = parsed["failures"][0]["message"].as_str().unwrap();
+    assert!(message.contains("archive"), "{message}");
+}
+
+#[test]
+fn previously_archived_change_does_not_count_again() {
+    let repo = init_repo();
+    add_archived_change(repo.path(), "2026-12-01-add-x", "minor", Some("Add X"));
+    commit_all(repo.path(), "archive add-x on the base");
+    let base = head(repo.path());
+
+    write_file(repo.path(), "docs/note.md", "# note\n");
+    let output = run_release_validate(repo.path(), &base, true);
+    let parsed = json(&output);
+    assert!(output.status.success(), "{parsed}");
+    assert_eq!(parsed["required_version"], "0.6.0");
+    assert_eq!(parsed["archived_changes"], serde_json::json!([]));
+}
+
+#[test]
+fn change_renamed_into_archive_in_its_own_commit_is_detected() {
+    let repo = init_repo();
+    let base = head(repo.path());
+    add_active_change(repo.path(), "add-x", "minor", Some("Add X"));
+    write_file(repo.path(), "src/x.rs", "pub fn x() {}\n");
+    commit_all(repo.path(), "propose and implement add-x");
+
+    std::fs::create_dir_all(repo.path().join("openspec/changes/archive")).unwrap();
+    run_git(
+        repo.path(),
+        &[
+            "mv",
+            "openspec/changes/add-x",
+            "openspec/changes/archive/2026-12-01-add-x",
+        ],
+    );
+    run_git(repo.path(), &["commit", "-m", "archive add-x"]);
+    let renames = run_git(
+        repo.path(),
+        &[
+            "diff",
+            "--name-status",
+            "--find-renames",
+            &format!("{base}..HEAD"),
+        ],
+    );
+    assert!(
+        renames.contains("openspec/changes/archive/2026-12-01-add-x/proposal.md"),
+        "{renames}"
+    );
+
+    let output = run_release_prepare(repo.path(), &base);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let head_ref = commit_all(repo.path(), "prepare release");
+
+    let output = run_release_validate_with_head_ref(repo.path(), &base, &head_ref, true);
+    let parsed = json(&output);
+    assert!(output.status.success(), "{parsed}");
+    assert_eq!(parsed["archived_changes"][0]["change"], "2026-12-01-add-x");
+    assert_eq!(parsed["required_version"], "0.7.0");
 }
 
 #[test]
 fn untracked_working_tree_files_are_excluded_from_ref_to_ref_validation() {
     let repo = init_repo();
     let base = head(repo.path());
-
-    // Commit only a docs change — this is the PR being validated (exempt).
     write_file(repo.path(), "docs/note.md", "# note\n");
-    run_git(repo.path(), &["add", "docs/note.md"]);
-    run_git(repo.path(), &["commit", "-m", "add docs note"]);
-    let head_ref = head(repo.path());
+    let head_ref = commit_all(repo.path(), "add docs note");
 
-    // Add a releasable untracked file to the working tree (not committed).
-    // With the bug, this file would be included in the diff and force a
-    // releasable classification; with the fix it must be ignored.
-    write_file(repo.path(), "flake.nix", "{ outputs = {}; }\n");
+    // Not committed: must not leak into the base..head range.
+    write_file(repo.path(), "src/untracked.rs", "pub fn x() {}\n");
 
     let output = run_release_validate_with_head_ref(repo.path(), &base, &head_ref, true);
-    assert!(
-        output.status.success(),
-        "untracked files must not affect ref-to-ref validation; stdout: {}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
-    assert_eq!(parsed["effective_classification"], "exempt");
+    let parsed = json(&output);
+    assert!(output.status.success(), "{parsed}");
+    assert_eq!(parsed["shipped_inputs"], serde_json::json!([]));
 }
 
 #[test]
-fn head_ref_governance_files_take_precedence_over_working_tree() {
+fn head_ref_contents_take_precedence_over_working_tree() {
     let repo = init_repo();
     let base = head(repo.path());
-
-    // Commit a src change without any release metadata — this becomes head_ref.
     write_file(
         repo.path(),
         "src/lib.rs",
         "pub fn baseline() -> &'static str { \"changed\" }\n",
     );
-    crate::integration::release_governance_support::run_git(repo.path(), &["add", "src/lib.rs"]);
-    crate::integration::release_governance_support::run_git(
-        repo.path(),
-        &["commit", "-m", "change src without metadata"],
-    );
-    let head_without_metadata = head(repo.path());
+    let head_ref = commit_all(repo.path(), "change src without release");
 
-    // Put valid metadata in the working tree only (not committed).
-    add_fragment(repo.path(), "working-tree-fragment", "patch", "Working tree only", false);
-    write_file(
-        repo.path(),
-        "Cargo.toml",
-        "[package]\nname = \"fixture\"\nversion = \"0.6.1\"\nedition = \"2021\"\n",
-    );
-
-    // Validate against the committed head (which lacks metadata).
-    // If governance reads from the working tree the test would incorrectly pass;
-    // with the fix it must fail because the committed head has no metadata.
-    let output =
-        run_release_validate_with_head_ref(repo.path(), &base, &head_without_metadata, false);
-    assert!(
-        !output.status.success(),
-        "governance must fail: head_ref commit lacks release metadata"
-    );
-}
-
-#[test]
-fn unclassified_path_is_treated_as_releasable() {
-    let repo = init_repo();
-    let base = head(repo.path());
-    write_file(repo.path(), "flake.nix", "{ outputs = {}; }\n");
-
-    let output = run_release_validate(repo.path(), &base, true);
-    assert!(!output.status.success());
-    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
-    assert_eq!(parsed["effective_classification"], "releasable");
-}
-
-#[test]
-fn fragment_with_blank_summary_is_rejected() {
-    let repo = init_repo();
-    let base = head(repo.path());
-    write_file(repo.path(), "src/lib.rs", "pub fn baseline() -> &'static str { \"v2\" }\n");
-    write_fragment_with_blank_summary(repo.path(), "blank-summary");
-    write_file(
-        repo.path(),
-        "Cargo.toml",
-        "[package]\nname = \"fixture\"\nversion = \"0.6.1\"\nedition = \"2021\"\n",
-    );
-
-    let output = run_release_validate(repo.path(), &base, false);
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        stderr.contains("blank summary") || stdout.contains("blank summary"),
-        "expected blank summary error, got stderr={stderr} stdout={stdout}"
-    );
-}
-
-#[test]
-fn validate_fails_for_releasable_changes_missing_version_and_fragment() {
-    let repo = init_repo();
-    let base = head(repo.path());
-    write_file(repo.path(), "src/lib.rs", "pub fn baseline() -> &'static str { \"changed\" }\n");
-
-    let output = run_release_validate(repo.path(), &base, false);
-    assert!(!output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Classification: releasable"));
-    assert!(stdout.contains("Missing Artifacts:"));
-    assert!(stdout.contains("Cargo.toml"));
-    assert!(stdout.contains("changes/<change-id>.md"));
-}
-
-#[test]
-fn validate_reports_mixed_releasable_and_exempt_deltas_in_json() {
-    let repo = init_repo();
-    let base = head(repo.path());
-    write_file(repo.path(), "src/lib.rs", "pub fn baseline() -> &'static str { \"changed\" }\n");
-    write_file(repo.path(), "docs/note.md", "# docs only\n");
-
-    add_fragment(
-        repo.path(),
-        "mixed-change",
-        "patch",
-        "Adjust runtime behavior",
-        false,
-    );
-    write_file(
-        repo.path(),
-        "Cargo.toml",
-        "[package]\nname = \"fixture\"\nversion = \"0.6.1\"\nedition = \"2021\"\n",
-    );
-    let mut changelog = std::fs::read_to_string(repo.path().join("CHANGELOG.md")).expect("changelog");
-    changelog = changelog.replace(
-        "<!-- core-ops-release:start -->\n<!-- core-ops-release:end -->",
-        "<!-- core-ops-release:start -->\n### Changed\n\n- Adjust runtime behavior\n<!-- core-ops-release:end -->",
-    );
-    std::fs::write(repo.path().join("CHANGELOG.md"), changelog).expect("write changelog");
-
-    let output = run_release_validate(repo.path(), &base, true);
+    // Release bookkeeping in the working tree only.
+    add_archived_change(repo.path(), "2026-12-01-fix", "patch", Some("Fix"));
+    let output = run_release_prepare(repo.path(), &base);
     assert!(output.status.success());
-    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
-    assert_eq!(parsed["effective_classification"], "releasable");
-    assert_eq!(parsed["effective_bump"], "patch");
+
+    let output = run_release_validate_with_head_ref(repo.path(), &base, &head_ref, false);
+    assert!(!output.status.success(), "{}", stdout(&output));
+}
+
+#[test]
+fn json_output_carries_the_full_evaluation() {
+    let repo = init_repo();
+    let base = head(repo.path());
+    write_file(
+        repo.path(),
+        "src/lib.rs",
+        "pub fn baseline() -> &'static str { \"changed\" }\n",
+    );
+    write_file(repo.path(), "docs/note.md", "# docs\n");
+    add_archived_change(
+        repo.path(),
+        "2026-12-01-fix",
+        "patch",
+        Some("Fix the thing"),
+    );
+    assert!(run_release_prepare(repo.path(), &base).status.success());
+
+    let output = run_release_validate(repo.path(), &base, true);
+    let parsed = json(&output);
+    assert!(output.status.success(), "{parsed}");
+    assert_eq!(parsed["view_kind"], "release_governance");
+    assert_eq!(parsed["overall_status"], "passed");
+    assert_eq!(
+        parsed["shipped_inputs"],
+        serde_json::json!(["Cargo.lock", "Cargo.toml", "src/lib.rs"])
+    );
+    assert_eq!(
+        parsed["releasing_changes"],
+        serde_json::json!([{"change": "2026-12-01-fix", "intent": "patch", "note": "Fix the thing"}])
+    );
+    assert_eq!(parsed["highest_intent"], "patch");
+    assert_eq!(parsed["base_version"], "0.6.0");
+    assert_eq!(parsed["required_version"], "0.6.1");
+    assert_eq!(parsed["actual_version"], "0.6.1");
+    assert_eq!(parsed["lockfile_version"], "0.6.1");
+    assert_eq!(parsed["failures"], serde_json::json!([]));
+}
+
+#[test]
+fn multiple_failures_are_reported_together() {
+    let repo = init_repo();
+    let base = head(repo.path());
+    write_file(
+        repo.path(),
+        "src/lib.rs",
+        "pub fn baseline() -> &'static str { \"changed\" }\n",
+    );
+    add_archived_change(
+        repo.path(),
+        "2026-12-01-break",
+        "major",
+        Some("Break things"),
+    );
+    crate::integration::release_governance_support::set_version(repo.path(), "0.6.1");
+
+    let output = run_release_validate(repo.path(), &base, true);
+    assert!(!output.status.success());
+    let rules = failure_rules(&json(&output));
+    assert!(rules.contains(&"version_mismatch".to_string()), "{rules:?}");
+    assert!(
+        rules.contains(&"changelog_section_mismatch".to_string()),
+        "{rules:?}"
+    );
+}
+
+#[test]
+fn legacy_fragment_is_rejected() {
+    let repo = init_repo();
+    let base = head(repo.path());
+    write_file(
+        repo.path(),
+        "changes/fix-plan-output.md",
+        "---\nchange_id: fix-plan-output\nrelease_intent: patch\nsummary: Fix\n---\n",
+    );
+
+    let output = run_release_validate(repo.path(), &base, true);
+    assert!(!output.status.success());
+    let parsed = json(&output);
+    assert_eq!(failure_rules(&parsed), ["legacy_release_fragment"]);
+    let message = parsed["failures"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("`## Release`") && message.contains("proposal.md"),
+        "{message}"
+    );
+}
+
+#[test]
+fn invalid_release_section_names_the_change() {
+    let repo = init_repo();
+    let base = head(repo.path());
+    add_archived_change(repo.path(), "2026-12-01-bad", "breaking", Some("x"));
+
+    let output = run_release_validate(repo.path(), &base, false);
+    assert!(!output.status.success());
+    let text = stdout(&output);
+    assert!(
+        text.contains("invalid_release_section") && text.contains("2026-12-01-bad"),
+        "{text}"
+    );
+    assert!(text.contains("none, patch, minor, major"), "{text}");
 }

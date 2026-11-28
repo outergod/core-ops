@@ -2,7 +2,7 @@ use crate::core::planner::{
     dependency_edges_for_object, dependent_refs, direct_prerequisite_refs, managed_object_ref,
     object_kind_by_id,
 };
-use crate::core::release_governance::{GovernanceEvaluationResult, GovernanceStatus, ReleaseClassification, ReleaseIntent};
+use crate::core::release_governance::{GovernanceResult, GovernanceStatus, ReleaseIntent};
 use crate::core::types::{
     ApplyOutputView, ApplyPhaseEvent, ApplyPhaseKind, Cause, CauseKind, DependencyEdgeView,
     DependencyRelation, DeterministicActionClass, DeterministicConvergenceRecord,
@@ -296,7 +296,7 @@ pub fn format_verification_run_json(view: &VerificationRunView) -> String {
     .to_string()
 }
 
-pub fn format_release_governance_report(result: &GovernanceEvaluationResult) -> String {
+pub fn format_release_governance_report(result: &GovernanceResult) -> String {
     let mut output = String::new();
     output.push_str("Release Governance\n");
     output.push_str("──────────────────\n");
@@ -308,124 +308,63 @@ pub fn format_release_governance_report(result: &GovernanceEvaluationResult) -> 
         }
     ));
     output.push_str(&format!(
-        "Classification: {}\n",
-        match result.effective_classification {
-            ReleaseClassification::Exempt => "exempt",
-            ReleaseClassification::Releasable => "releasable",
+        "Highest intent: {}\n",
+        result.highest_intent.map(ReleaseIntent::label).unwrap_or("none")
+    ));
+    output.push_str(&format!("Base version: {}\n", result.base_version));
+    output.push_str(&format!("Required version: {}\n", result.required_version));
+    output.push_str(&format!("Actual version: {}\n", result.actual_version));
+    output.push_str(&format!(
+        "Cargo.lock version: {}\n",
+        result.lockfile_version.as_deref().unwrap_or("no entry")
+    ));
+    if !result.archived_changes.is_empty() {
+        output.push_str("Archived Changes:\n");
+        for change in &result.archived_changes {
+            output.push_str(&format!(
+                "  - {} ({})\n",
+                change.change,
+                change.intent.map(ReleaseIntent::label).unwrap_or("invalid")
+            ));
         }
-    ));
-    output.push_str(&format!(
-        "Required bump: {}\n",
-        result
-            .effective_bump
-            .map(|intent| intent.label())
-            .unwrap_or("none")
-    ));
-    output.push_str(&format!(
-        "Declared bump: {}\n",
-        result
-            .declared_bump
-            .map(|intent| intent.label())
-            .unwrap_or("none")
-    ));
-    output.push_str(&format!(
-        "Version bump: {}\n",
-        result
-            .version_bump
-            .map(|intent| intent.label())
-            .unwrap_or("none")
-    ));
-    output.push_str(&format!(
-        "Metadata-only: {}\n",
-        if result.metadata_only { "yes" } else { "no" }
-    ));
-    output.push_str(&format!(
-        "Release preparation: {}\n",
-        if result.release_preparation {
-            "true"
-        } else {
-            "false"
-        }
-    ));
-    output.push_str(&format!(
-        "CHANGELOG aligned: {}\n",
-        if result.changelog_aligned { "yes" } else { "no" }
-    ));
-
-    if !result.changed_paths.is_empty() {
-        output.push_str("Changed Paths:\n");
-        for path in &result.changed_paths {
+    }
+    if !result.shipped_inputs.is_empty() {
+        output.push_str("Shipped Inputs Touched:\n");
+        for path in &result.shipped_inputs {
             output.push_str(&format!("  - {path}\n"));
         }
     }
-    if !result.changed_fragment_paths.is_empty() {
-        output.push_str("Changed Fragments:\n");
-        for path in &result.changed_fragment_paths {
-            output.push_str(&format!("  - {path}\n"));
-        }
-    }
-    if !result.applied_rules.is_empty() {
-        output.push_str("Applied Rules:\n");
-        for rule in &result.applied_rules {
-            output.push_str(&format!("  - {rule}\n"));
-        }
-    }
-    if !result.missing_artifacts.is_empty() {
-        output.push_str("Missing Artifacts:\n");
-        for artifact in &result.missing_artifacts {
-            output.push_str(&format!("  - {artifact}\n"));
-        }
-    }
-    if !result.mismatch_reasons.is_empty() {
-        output.push_str("Mismatches:\n");
-        for reason in &result.mismatch_reasons {
-            output.push_str(&format!("  - {reason}\n"));
+    if !result.failures.is_empty() {
+        output.push_str("Failures:\n");
+        for failure in &result.failures {
+            output.push_str(&format!("  - [{}] {}\n", failure.rule, failure.message));
+            for offender in &failure.offenders {
+                output.push_str(&format!("      {offender}\n"));
+            }
         }
     }
     output
 }
 
-pub fn format_release_governance_json(result: &GovernanceEvaluationResult) -> String {
+pub fn format_release_governance_json(result: &GovernanceResult) -> String {
     serde_json::json!({
         "view_kind": "release_governance",
-        "overall_status": match result.overall_status {
-            GovernanceStatus::Passed => "passed",
-            GovernanceStatus::Failed => "failed",
-        },
-        "effective_classification": match result.effective_classification {
-            ReleaseClassification::Exempt => "exempt",
-            ReleaseClassification::Releasable => "releasable",
-        },
-        "effective_bump": result.effective_bump.map(ReleaseIntent::label),
-        "declared_bump": result.declared_bump.map(ReleaseIntent::label),
-        "version_bump": result.version_bump.map(ReleaseIntent::label),
-        "missing_artifacts": &result.missing_artifacts,
-        "mismatch_reasons": &result.mismatch_reasons,
-        "applied_rules": &result.applied_rules,
-        "changed_paths": &result.changed_paths,
-        "changed_fragment_paths": &result.changed_fragment_paths,
-        "release_preparation": result.release_preparation,
-        "metadata_only": result.metadata_only,
-        "changelog_aligned": result.changelog_aligned,
+        "overall_status": result.overall_status,
+        "shipped_inputs": &result.shipped_inputs,
+        "archived_changes": &result.archived_changes,
+        "releasing_changes": result
+            .archived_changes
+            .iter()
+            .filter(|change| change.intent.is_some_and(ReleaseIntent::is_releasing))
+            .collect::<Vec<_>>(),
+        "highest_intent": result.highest_intent,
+        "base_version": &result.base_version,
+        "required_version": &result.required_version,
+        "actual_version": &result.actual_version,
+        "lockfile_version": &result.lockfile_version,
+        "failures": &result.failures,
     })
     .to_string()
-}
-
-pub fn format_release_governance_changelog_report(
-    output_path: &std::path::Path,
-    aligned: bool,
-    wrote: bool,
-) -> String {
-    if wrote {
-        format!(
-            "Generated changelog written to {}\n",
-            output_path.display()
-        )
-    } else if aligned {
-        format!("CHANGELOG aligned: {}\n", output_path.display())
-    } else {
-        format!("CHANGELOG not aligned: {}\n", output_path.display())
-    }
 }
 
 pub fn format_verification_suite_report(

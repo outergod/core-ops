@@ -35,84 +35,48 @@ tests/
 - `cargo test`
 - `cargo clippy --all-targets -- -D warnings`
 
-## Release Discipline
+## Release Governance
 
-- When work changes externally visible behavior, contracts, release materials,
-  support boundaries, or compatibility, agents must update `CHANGELOG.md` in
-  Keep a Changelog format before considering the work complete.
-- Releasable work must also update the canonical package version in
-  `Cargo.toml` and the repository's machine-checkable release-intent artifact
-  at `changes/<change-id>.md`.
-- Agents must choose the SemVer bump (`patch`, `minor`, or `major`) according
-  to the highest-impact change in the work set and treat PRs missing version,
-  changelog, or release-intent updates as incomplete unless an explicit
-  machine-checkable exemption applies.
-- Intentional metadata-only release preparation must be declared with
-  `release_preparation: true` in the checked-in release fragment.
+Release intent lives in the OpenSpec change behind the work. Every
+`proposal.md` ends with:
 
-### Release governance commands
+```md
+## Release
 
-The `core-ops-release` binary has three subcommands:
-
-```bash
-# Preview what CHANGELOG.md [Unreleased] will look like from current fragments
-cargo run --bin core-ops-release -- changelog
-
-# Validate the change set before committing or opening a PR
-cargo run --bin core-ops-release -- validate --base-ref HEAD^
-
-# Promote [Unreleased] → [<version>] and delete consumed fragments.
-# CI runs this automatically on master push; humans rarely need it locally.
-cargo run --bin core-ops-release -- promote --version <X.Y.Z>
+- Intent: none | patch | minor | major
+- Note: One-line CHANGELOG entry (required unless the intent is none)
 ```
 
-`validate` checks that a fragment exists, `release_intent` is ≥ the inferred bump,
-and `CHANGELOG.md` matches the generated output. `promote` is idempotent and is the
-single source of truth for the `[Unreleased]` → `[<version>]` transition.
+Declare `major` whenever a public CLI, file format or contract is removed or
+renamed; governance cannot detect breaking changes itself. Work without spec
+deltas (dependency bumps, small fixes) is a **proposal-only change**:
+`openspec new change <name>`, a short proposal with a Release section,
+`skip_specs: true` in its `.openspec.yaml`, then `openspec archive <name>`.
 
-### CHANGELOG.md is machine-managed
+**Shipped inputs** are `src/`, `systemd/`, `build.rs`, `Cargo.toml`,
+`Cargo.lock`, `rust-toolchain.toml`, `README.md`, `LICENSE`, and files embedded
+via `include_bytes!`/`include_str!` (`EMBEDDED_SHIPPED_INPUTS` in
+`src/core/release_governance.rs`; a unit test enforces the list). A change set
+that touches a shipped input must archive at least one change with intent
+`patch` or higher. All other paths are exempt.
 
-The block between `<!-- core-ops-release:start -->` and `<!-- core-ops-release:end -->`
-is owned by `core-ops-release`. **Never edit it by hand.** Render with
-`cargo run --bin core-ops-release -- changelog --write`. The post-merge promote
-step in CI is what moves rendered content into a `[<version>]` section — the
-maintainer never does that step manually.
+Release bookkeeping happens in the PR:
 
-### Fragment lifecycle
+```bash
+openspec archive <name>        # only changes archived in the change set count
+cargo run --bin core-ops-release -- prepare --base-ref origin/master
+cargo run --bin core-ops-release -- validate --base-ref origin/master
+```
 
-| Stage | Action |
-|---|---|
-| Start releasable work | Create `changes/<feature-id>.md` |
-| PR open / CI running | Keep the fragment |
-| After master push | *Automatic — CI's promote step deletes the fragment* |
+`prepare` sets `Cargo.toml` and `Cargo.lock` to the base version bumped by the
+highest archived intent (validation requires an exact match) and writes the
+`## [x.y.z] - <date>` CHANGELOG section from the archived notes. It is
+idempotent; re-run it after a rebase. Never edit earlier release sections.
 
-Do not delete fragments by hand. The post-merge `core-ops-release promote` step
-in `.github/workflows/ci.yml` removes every consumed fragment under `changes/`
-(except `README.md`) when it cuts the new `[<version>]` section. A fragment
-left behind from a partial prior run is swept on the next master push.
-
-### Promote step's bypass dependency
-
-Master is governed by a Ruleset that requires PR-based merges. The
-post-merge promote step pushes the `[Unreleased]` → `[<version>]`
-commit directly to master, so it cannot use the default `GITHUB_TOKEN`
-(Rulesets do not expose `github-actions[bot]` as a selectable bypass
-actor). Instead, the workflow mints a short-lived installation token
-from the `core-ops-release` GitHub App via
-`actions/create-github-app-token@v1`, using the repo-level `APP_ID`
-variable and `APP_PRIVATE_KEY` secret. The App is installed on the
-repo and listed as a bypass actor on the master ruleset. If this
-workflow is forked or replanted, all four pieces — App installation,
-ruleset bypass entry, `APP_ID`, `APP_PRIVATE_KEY` — must be reproduced
-or `git push origin HEAD:master` will return 403.
-
-### Bump rules and breaking changes
-
-The governance model infers a minimum bump from file-change types:
-`src/` modified → `patch`, `src/` added → `minor`, `src/` deleted/renamed → `major`.
-It cannot detect breaking changes inside modified files (e.g. removing a CLI flag).
-Declare `major` in the fragment whenever a public CLI surface is removed or renamed —
-declaring higher than inferred is allowed.
+On a master push, CI validates the pushed range as one change set and, when
+release `v<Cargo.toml version>` does not exist yet, publishes it with notes from
+the committed CHANGELOG section. CI never pushes to master and needs no GitHub
+App or extra secrets.
 
 ## Code Style
 

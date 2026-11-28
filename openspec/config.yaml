@@ -1,0 +1,22 @@
+schema: spec-driven
+
+context: |
+  core-ops: Rust 2021 controller that reconciles Fedora CoreOS hosts (Quadlet,
+  systemd units, mounts) from a declarative source repository.
+  Binaries: core-ops (controller), core-ops-verify (VM verification harness),
+  core-ops-release (release governance).
+  Stack: clap 4, serde/serde_json/serde_yaml, miette, thiserror, tempfile.
+  Constitution (.specify/memory/constitution.md, read on demand): functional
+  core / imperative shell; declarative state is truth; simplicity; explicit
+  effects and failure; idempotence; open standards; observability; safe
+  defaults; conservative public evolution; tests define the contract;
+  regenerability; provenance; explicit release intent.
+  Gates: cargo build --locked, cargo test, cargo clippy --all-targets -- -D warnings,
+  cargo run --bin core-ops-release -- validate --base-ref origin/master.
+
+rules:
+  proposal:
+    - >-
+      End with a `## Release` section containing `- Intent: none|patch|minor|major`
+      and, for patch/minor/major, a single-line `- Note: <CHANGELOG entry>`.
+      Use major when a public CLI, file format or contract is removed or renamed.

@@ -215,9 +215,9 @@ A build is only considered distribution-ready once the release gate passes.
 
 The verification environment is versioned to detect drift over time.
 
-Releasable changes are expected to carry explicit SemVer intent, update the
-canonical version in `Cargo.toml`, update a checked-in release fragment at
-`changes/<change-id>.md`, and keep `CHANGELOG.md` current.
+Releasable changes declare explicit SemVer intent in the `## Release` section
+of an archived OpenSpec change, and the same change set carries the derived
+`Cargo.toml` version and `CHANGELOG.md` section.
 
 Maintainers and CI validate this contract through the dedicated helper binary:
 

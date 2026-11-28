@@ -80,26 +80,23 @@ Changes affecting any of the following require release-version-policy review:
 - installation or verification flow promises
 - changelog format or release-history continuity
 
-Releasable changes are not considered complete until all of the following are
-updated together:
-
-- `Cargo.toml`
-- `CHANGELOG.md` in Keep a Changelog format
-- the machine-checkable release-intent artifact used by CI at
-  `changes/<change-id>.md`
-
-The required SemVer bump must be classified as `patch`, `minor`, or `major`
-according to the highest-impact change in the PR.
-
-Intentional metadata-only release preparation must be declared with
-`release_preparation: true` in the checked-in release fragment.
-
-Release-governance validation runs through the dedicated maintainer helper
-binary:
+Release intent is declared in the `## Release` section of each OpenSpec
+change's `proposal.md` (`Intent: none|patch|minor|major` plus a one-line
+`Note`). Work without spec deltas is a proposal-only change (`skip_specs: true`).
+A change set that touches a shipped input (`src/`, `systemd/`, `build.rs`,
+`Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `README.md`, `LICENSE`, or an
+embedded file) must archive a change with intent `patch` or higher. Before
+merge, archive the change and let the release helper write the version bump and
+CHANGELOG section, then validate:
 
 ```bash
-cargo run --bin core-ops-release -- validate
+openspec archive <name>
+cargo run --bin core-ops-release -- prepare --base-ref origin/master
+cargo run --bin core-ops-release -- validate --base-ref origin/master
 ```
+
+CI re-runs `validate` and, on master, publishes the GitHub Release for a new
+`Cargo.toml` version. See the Release Governance section of `AGENTS.md`.
 
 ### Authoritative Verification Environment
 
