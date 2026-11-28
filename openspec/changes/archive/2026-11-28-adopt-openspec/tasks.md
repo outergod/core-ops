@@ -34,4 +34,4 @@
 
 - [x] 8.1 Run `cargo test` and `cargo clippy --all-targets -- -D warnings` and verify both pass.
 - [x] 8.2 Archive this change (`openspec archive adopt-openspec`, using the dev shell's OpenSpec) and verify that `openspec validate --all --strict` passes. Then verify that `cargo run --bin core-ops-release -- prepare --base-ref origin/master` reports that no release is required and that `validate --base-ref origin/master` passes with `Cargo.toml` unchanged.
-- [ ] 8.3 After merge, confirm that the master CI run succeeded without publishing a release. That run is the evidence for `redesign-release-governance` task 7.3. Tick that task in `openspec/changes/archive/2026-11-28-redesign-release-governance/tasks.md` in the next PR, since the evidence only exists after this merge.
+- [x] 8.3 After merge, confirm that the master CI run succeeded without publishing a release. That run is the evidence for `redesign-release-governance` task 7.3. Tick that task in `openspec/changes/archive/2026-11-28-redesign-release-governance/tasks.md` in the next PR, since the evidence only exists after this merge.
