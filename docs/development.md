@@ -1,6 +1,6 @@
 # Development (Nix + direnv)
 
-This project assumes a Nix shell provided by `shell.nix` and loaded via direnv.
+This project assumes the Nix dev shell from `flake.nix`, loaded via direnv.
 Do not assume Rust tooling is installed globally.
 
 ## Setup
@@ -34,39 +34,46 @@ The current outside-consumption scope is binary-only distribution.
 
 ## Spec-Driven Development
 
-CoreOps uses Spec Kit and a spec-driven development workflow for feature work.
-The intended flow is:
+CoreOps uses [OpenSpec](https://github.com/Fission-AI/OpenSpec) for feature
+work. The dev shell provides OpenSpec 2.2.0, pinned through the `openspec` input
+in `flake.nix`; the dev shell is required for OpenSpec work, so that every
+contributor runs the version release governance was checked against.
 
-1. write or refine a feature spec under `specs/<feature>/spec.md`
-2. derive plan, contracts, data-model, and quickstart artifacts under the same
-   feature directory
-3. generate or maintain a task list under `specs/<feature>/tasks.md`
-4. implement against those artifacts
-5. validate behavior with the appropriate mix of:
-   - integration tests
-   - accepted verification scenarios where the VM-backed harness can prove the
-     contract directly
-   - workflow or documentation contract tests for release/process concerns
+One-time setup per machine, inside the dev shell:
 
-This repository does not treat every feature as an accepted-scenario feature by
-default. Use the VM-backed accepted corpus when a feature changes CoreOps
+```bash
+openspec init --tools claude,codex   # installs the skills globally, not in the repo
+openspec update                      # migrates older project-local 1.x copies
+```
+
+The skills are `/openspec-propose`, `/openspec-apply-change` and
+`/openspec-archive-change`; the `/openspec` router picks the right one.
+
+Change lifecycle, all within one pull request:
+
+1. propose: a new directory under `openspec/changes/` gets `proposal.md`
+   (ending in a `## Release` section), delta specs, `design.md` and `tasks.md`
+2. apply: implement the tasks and tick them off
+3. archive: `openspec archive <name>` merges the delta specs into
+   `openspec/specs/` and moves the change under `openspec/changes/archive/`
+4. prepare: `core-ops-release prepare`, then `validate` (see below)
+
+`openspec/specs/` is the current behavioral truth. `specs/0NN-*` holds the
+earlier Spec Kit feature artifacts; it is frozen history and is not updated.
+
+Validate behavior with the appropriate mix of:
+
+- integration tests
+- accepted verification scenarios where the VM-backed harness can prove the
+  contract directly
+- workflow or documentation contract tests for release/process concerns
+
+Use the VM-backed accepted corpus when a change alters externally visible host
 behavior or guest-environment contracts that the verification harness can prove
-directly. Use integration and workflow contract tests when the feature is
+directly; otherwise record an exemption in the change's `design.md` or
+`tasks.md`. Use integration and workflow contract tests when the change is
 primarily about public documentation, release orchestration, or contributor
 process.
-
-Primary Spec Kit artifacts live under `specs/<feature>/`:
-
-- `spec.md`
-- `plan.md`
-- `research.md`
-- `data-model.md`
-- `contracts/`
-- `quickstart.md`
-- `tasks.md`
-
-The `.specify/` directory contains the local Spec Kit templates, helper
-scripts, and workflow scaffolding used to create and maintain those artifacts.
 
 ### Release Version Policy Expectations
 

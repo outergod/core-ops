@@ -1,17 +1,3 @@
-<!--
-Sync Impact Report:
-- Version change: 1.5.0 -> 1.6.0
-- Modified principles:
-  - 10. Tests Define the Contract -> 10. Tests Define the Contract
-- Modified sections:
-  - Core Principles
-- Added sections: None
-- Removed sections: None
-- Templates requiring updates:
-  - ✅ /home/outergod/code/github.com/outergod/core-ops/.specify/templates/plan-template.md
-  - ✅ /home/outergod/code/github.com/outergod/core-ops/AGENTS.md
-- Follow-up TODOs: None
--->
 # CoreOps Constitution
 
 ## Core Principles
@@ -102,9 +88,9 @@ SHOULD be preferred where they strengthen confidence.
 
 Changes that affect externally visible host behavior MUST include an accepted
 VM-backed scenario in `tests/fixtures/verification/scenarios/` unless an
-explicit exemption is recorded in the relevant plan or task. `cargo test` alone
-is insufficient verification for claims about live systemd, Podman, or
-filesystem behavior on a real host.
+explicit exemption is recorded in the change's design.md or tasks.md.
+`cargo test` alone is insufficient verification for claims about live systemd,
+Podman, or filesystem behavior on a real host.
 
 Rationale: If code is to remain replaceable, the behavioral contract must be
 precise and executable. Deterministic unit tests cannot substitute for evidence
@@ -159,15 +145,15 @@ release intent is explicit, reviewable, and enforced before merge.
 
 ## Development Workflow
 
-Specifications, plans, and tasks MUST document the declarative state model,
+Proposals, designs, and tasks MUST document the declarative state model,
 side-effect boundaries, idempotence strategy, observability signals,
 provenance/version surfaces, compatibility impact, release version policy
 impact, changelog impact for externally visible changes, release-intent
 artifact impact for releasable work, and the test plan for each change.
 
 The test plan MUST identify whether the change affects externally visible host
-behavior. If it does, the plan MUST include an accepted VM-backed scenario or
-record an explicit exemption with justification.
+behavior. If it does, the test plan MUST include an accepted VM-backed scenario
+or record an explicit exemption with justification.
 
 Releasable changes MUST update `Cargo.toml`, `CHANGELOG.md`, and the
 machine-checkable release-intent artifact in the same change set unless an
@@ -180,8 +166,8 @@ or fix is considered complete. At minimum, this requires `cargo test` and
 modify Rust source, shared test code, or public Rust-facing contracts that can
 affect compiled behavior.
 
-Exceptions MUST be explicitly documented in the relevant plan, task, or
-implementation record. The exception MUST state why the lint gate is
+Exceptions MUST be explicitly documented in the change's design.md or tasks.md,
+or in the implementation record. The exception MUST state why the lint gate is
 temporarily waived and what follow-up will restore compliance. Silent waiver of
 lint failures is not permitted.
 
@@ -191,8 +177,8 @@ lint failures is not permitted.
 - Amendments MUST be proposed via documented change, including rationale and
   migration impact, and MUST update the version according to semantic
   versioning.
-- Compliance MUST be verified during spec, plan, and task preparation;
-  deviations require explicit justification and approval.
+- Compliance MUST be verified while preparing a change's proposal, design, and
+  tasks; deviations require explicit justification and approval.
 - Backward-incompatible governance or principle changes require a MAJOR version
   bump; new principles or material expansions require a MINOR bump;
   clarifications require a PATCH bump.
@@ -211,4 +197,7 @@ lint failures is not permitted.
 - Compliance reviews MUST verify that changes affecting externally visible host
   behavior include an accepted VM-backed scenario or a recorded exemption.
 
-**Version**: 1.6.0 | **Ratified**: 2026-03-18 | **Last Amended**: 2026-04-13
+**Version**: 1.6.1 | **Ratified**: 2026-03-18 | **Last Amended**: 2026-11-28
+
+Amendment 1.6.1 (PATCH, clarification): workflow artifact names now follow
+OpenSpec (proposal, design, tasks); no principle changed.

@@ -13,9 +13,14 @@
       url = "github:nix-community/fenix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # OpenSpec from its upstream flake, pinned to a release tag and
+    # built exactly as upstream tested it (no `follows`). Bump
+    # discipline: change the tag, then confirm the archive layout is
+    # unchanged and `openspec validate --all --strict` passes.
+    openspec.url = "github:Fission-AI/OpenSpec/v2.2.0";
   };
 
-  outputs = { self, nixpkgs, fenix, ... }:
+  outputs = { self, nixpkgs, fenix, openspec, ... }:
     let
       system = "x86_64-linux"; # change as needed
       pkgs = import nixpkgs { inherit system; config.allowUnfree = true; };
@@ -60,6 +65,7 @@
         ] ++ [
           rustToolchain
           rustAnalyzer
+          openspec.packages.${system}.default
         ];
 
         # Point rust-analyzer at the pinned toolchain's std sources.

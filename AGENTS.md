@@ -1,39 +1,52 @@
 # CoreOps Development Guidelines
 
-Auto-generated from all feature plans. Last updated: 2026-04-10
+CoreOps (`core-ops`) is a Rust 2021 controller that reconciles Fedora CoreOS
+hosts (Quadlet, systemd units, mounts) from a declarative source repository.
+Principles live in `docs/constitution.md`.
 
-## Active Technologies
-- Rust (stable toolchain) + Git (CLI), systemd (systemctl), Podman/Quadlet generator (001-gitops-quadlet-controller)
-- Rust (stable toolchain) + Git (CLI), systemd (systemctl), Quadlet generator, clap, thiserror, miette, journald logger (002-systemd-agent)
-- Files on disk (Quadlet unit files + optional reconciliation state) (002-systemd-agent)
-- Files on disk (repository layout + evaluated desired state in memory) (003-layered-overrides)
-- Rust (stable toolchain, edition 2021) + clap, thiserror, miette, log, systemd-journal-logger, tempfile, serde, serde_json for the canonical status snapshot (004-reconcile-provenance)
-- Files on disk under a runtime state directory for canonical persisted provenance; optional repository cache remains separate and non-authoritative (004-reconcile-provenance)
-- Rust (stable toolchain, edition 2021) + clap, thiserror, miette, log, systemd-journal-logger, tempfile, serde, serde_json, systemd native unit generation via existing CoreOps boundaries (005-native-mount-management)
-- Files on disk for desired-state repository content, generated native unit files, and existing canonical status state under `/var/lib/core-ops/status.json` (005-native-mount-management)
-- Rust (stable toolchain, edition 2021) + Existing CoreOps Rust stack: clap, thiserror, miette, log, systemd-journal-logger, serde, serde_json, tempfile; systemd and Quadlet remain the runtime integration surfaces (006-deterministic-reconcile)
-- Files on disk for desired-state repository content and the canonical persisted CoreOps status or reconciliation snapshot state under the runtime state directory (currently centered on `/var/lib/core-ops/status.json`) with bounded retained successful snapshots for rollback eligibility (006-deterministic-reconcile)
-- Rust 2021 (`core-ops` 0.5.0) + `clap`, `miette`, `thiserror`, `serde`, `serde_json`, `log`, `systemd-journal-logger`, `tempfile` (007-explainable-reconcile-interface)
-- Files on disk for persisted provenance and deterministic reconciliation state under the runtime state directory; machine-readable interface payloads are emitted transiently by CLI/report surfaces (007-explainable-reconcile-interface)
-- Rust 2021 + Existing CoreOps Rust stack (`clap`, `miette`, (008-e2e-verification-harness)
-- Files on disk for scenario definitions, accepted scenario corpus, (008-e2e-verification-harness)
-- Files on disk for rendered ignition inputs, serial console logs, (009-serial-console-readiness)
-- Rust 2021 for shipped binaries and verification tooling; Markdown/YAML/shell for public docs and automation definitions + Existing CoreOps Rust stack (`clap`, `miette`, `thiserror`, `serde`, `serde_json`, `serde_yaml`, `log`, `systemd-journal-logger`, `tempfile`, `time`), git metadata from the repository, curl-consumable binary distribution surfaces, forge-hosted automation definitions (010-distribution-readiness)
-- Files on disk for public documentation, changelog, license/code-of-conduct documents, workflow definitions, release metadata, and existing verification artifacts (010-distribution-readiness)
-- Rust 2021 (stable toolchain) for validation logic; Markdown/YAML and GitHub Actions workflow definitions for repo-facing governance surfaces + Existing CoreOps Rust stack (`clap`, `serde_json`, `serde_yaml`, `miette`, `thiserror`, `tempfile`) plus standard library filesystem and process facilities; no new dependency is assumed in Phase 0/1 (011-semver-changelog-governance)
-- Files on disk in the repository (`Cargo.toml`, `CHANGELOG.md`, release fragment files, workflow/test fixtures, specification artifacts) (011-semver-changelog-governance)
+## Stack
+
+- Binaries: `core-ops` (controller), `core-ops-verify` (VM verification
+  harness), `core-ops-release` (release governance)
+- Crates: clap 4 (derive), serde with serde_json/serde_yaml, miette, thiserror,
+  tempfile, log with systemd-journal-logger, time
+- Runtime surfaces: Git CLI, systemd, Podman/Quadlet; persisted status at
+  `/var/lib/core-ops/status.json`
+- Toolchain and tools: `nix develop` (Rust from `rust-toolchain.toml`,
+  OpenSpec, `gh`, libvirt); CI runs on GitHub Actions
 
 ## Project Structure
 
 ```text
-src/
-tests/
+src/                 # Rust source (core-ops, core-ops-verify, core-ops-release)
+systemd/             # Shipped systemd units
+tests/unit/          # Unit tests
+tests/integration/   # Integration tests
+tests/fixtures/      # Fixtures, including accepted VM verification scenarios
+openspec/            # OpenSpec: current specs and active/archived changes
+specs/               # Frozen Spec Kit feature history (001-017); do not edit
+docs/                # Developer docs, constitution.md, ADRs
+examples/            # Example source repositories
+.github/workflows/   # CI (ci.yml) and E2E gate (e2e-gate.yml)
 ```
 
 ## Commands
 
-- `cargo test`
-- `cargo clippy --all-targets -- -D warnings`
+```bash
+cargo build --locked --bin core-ops --bin core-ops-verify --bin core-ops-release
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo run --bin core-ops-release -- validate --base-ref origin/master
+```
+
+## OpenSpec Workflow
+
+OpenSpec comes from the dev shell (`nix develop`), pinned in `flake.nix`. Its
+skills are installed globally once per machine with
+`openspec init --tools claude,codex`. Start with the `/openspec` router or use
+`/openspec-propose`, `/openspec-apply-change` and `/openspec-archive-change`
+directly. `openspec/specs/` is the current behavioral truth; `specs/0NN-*` is
+frozen history. See `docs/development.md`.
 
 ## Release Governance
 
@@ -80,15 +93,8 @@ App or extra secrets.
 
 ## Code Style
 
-Rust (stable toolchain): Follow standard conventions
+Follow standard Rust conventions. No new abstractions without justification.
 
-## Recent Changes
-- 016-source-repository-layout: Formalized on-disk source-repository shape around payload-kind subdirectories (`quadlet/`, `systemd/`, `config/`) at each service root; optional `service.yaml` declaring `config-root` for variant services; host overlays mirror service shape directly under `hosts/<host-id>/<svc-id>/`. Legacy parser (`quadlets/`, `quadlet-overrides/`, `hosts/<h>/overrides/`) removed. New `core-ops skill install` subcommand emits an agentskills.io-standard bundle to `.agents/skills/core-ops-source-repo/`. Four in-tree example shapes plus `scripts/migrate-legacy-source-repo.sh` for one-pass conversion. Major version bump 1.0.0 → 2.0.0.
-- 011-semver-changelog-governance: Added Rust 2021 (stable toolchain) for validation logic; Markdown/YAML and GitHub Actions workflow definitions for repo-facing governance surfaces + Existing CoreOps Rust stack (`clap`, `serde_json`, `serde_yaml`, `miette`, `thiserror`, `tempfile`) plus standard library filesystem and process facilities; no new dependency is assumed in Phase 0/1
-- 010-distribution-readiness: Added Rust 2021 for shipped binaries and verification tooling; Markdown/YAML/shell for public docs and automation definitions + Existing CoreOps Rust stack (`clap`, `miette`, `thiserror`, `serde`, `serde_json`, `serde_yaml`, `log`, `systemd-journal-logger`, `tempfile`, `time`), git metadata from the repository, curl-consumable binary distribution surfaces, forge-hosted automation definitions
-- 009-serial-console-readiness: Added Rust 2021 + Existing CoreOps Rust stack (`clap`, `miette`,
-
-<!-- MANUAL ADDITIONS START -->
 ## Verification Harness Playbook
 
 When working on feature or regression changes in this repository, agents MUST
@@ -104,11 +110,14 @@ just a one-off feature artifact.
 
 ### Mandatory E2E Scenario Authoring
 
-E2E scenario authoring is **not optional**. Every accepted feature and every
-regression fix must have a corresponding accepted scenario before the work is
-considered complete.
+E2E scenario authoring is **not optional** for host-visible behavior. Every
+change to externally visible host behavior (systemd, Podman/Quadlet, mounts,
+filesystem state on a real host) and every regression fix in that behavior must
+have a corresponding accepted scenario before the work is considered complete
+(constitution §10). Changes that do not touch host behavior record an explicit
+exemption in the change's `design.md` or `tasks.md` instead.
 
-**For every new feature (non-negotiable)**:
+**For every host-visible feature (non-negotiable)**:
 1. Author a candidate scenario covering the feature's primary behavioral claim
 2. Place it in `tests/fixtures/verification/scenarios/` with
    `source: accepted` once the claim is stable
@@ -220,4 +229,3 @@ to `core-ops apply`, matching the hostname in `host.yaml`.
   `CORE_OPS_VERIFY_LIBVIRT_URI`
 - VM-backed runs normally also require
   `CORE_OPS_VERIFY_CORE_OPS_BIN=target/debug/core-ops`
-<!-- MANUAL ADDITIONS END -->

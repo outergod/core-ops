@@ -8,7 +8,7 @@ fn read(relative: &str) -> String {
 
 #[test]
 fn contributor_docs_describe_proposal_release_flow() {
-    for doc in ["CLAUDE.md", "AGENTS.md", "docs/development.md"] {
+    for doc in ["AGENTS.md", "docs/development.md"] {
         let contents = read(doc);
         for snippet in [
             "## Release",
@@ -36,6 +36,11 @@ fn contributor_docs_describe_proposal_release_flow() {
             );
         }
     }
+}
+
+#[test]
+fn claude_md_imports_agents_md() {
+    assert_eq!(read("CLAUDE.md").trim_end(), "@AGENTS.md");
 }
 
 #[test]
