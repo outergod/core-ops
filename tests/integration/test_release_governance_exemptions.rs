@@ -1,216 +1,121 @@
 use crate::integration::release_governance_support::{
-    add_fragment, head, init_repo, run_release_validate, write_file,
+    add_active_change, add_archived_change, commit_all, failure_rules, head, init_repo, json,
+    run_git, run_release_validate, run_release_validate_with_head_ref, write_file,
 };
 
-fn write_binary_file(root: &std::path::Path, relative: &str) {
-    let path = root.join(relative);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).expect("create parent");
+#[test]
+fn planning_and_tooling_files_only_pass_without_release() {
+    let repo = init_repo();
+    for path in [
+        "openspec/specs/x/spec.md",
+        ".specify/scripts/old.sh",
+        ".claude/commands/old.md",
+        "docs/rename-me.md",
+        "specs/099-old/spec.md",
+        "tests/old.rs",
+        ".github/old.yml",
+    ] {
+        write_file(repo.path(), path, "old\n");
     }
-    // Write a minimal PNG header (non-UTF-8 bytes) to simulate a binary file.
-    let png_header: &[u8] = &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-    std::fs::write(path, png_header).expect("write binary file");
-}
+    let base = commit_all(repo.path(), "tooling baseline");
 
-fn full_release_metadata(repo_path: &std::path::Path, change_id: &str, intent: &str, summary: &str) {
-    let before_version = "0.6.0";
-    let after_version = "0.6.1";
-    add_fragment(repo_path, change_id, intent, summary, false);
-    write_file(
-        repo_path,
-        "Cargo.toml",
-        &format!("[package]\nname = \"fixture\"\nversion = \"{after_version}\"\nedition = \"2021\"\n"),
-    );
-    let changelog = std::fs::read_to_string(repo_path.join("CHANGELOG.md"))
-        .expect("read changelog")
-        .replace(
-            "<!-- core-ops-release:start -->\n<!-- core-ops-release:end -->",
-            &format!(
-                "<!-- core-ops-release:start -->\n### Changed\n\n- {summary}\n<!-- core-ops-release:end -->"
-            ),
-        );
-    std::fs::write(repo_path.join("CHANGELOG.md"), changelog).expect("write changelog");
-    let _ = before_version;
-}
-
-#[test]
-fn exempt_only_docs_changes_pass_without_metadata() {
-    let repo = init_repo();
-    let base = head(repo.path());
-    write_file(repo.path(), "docs/note.md", "# docs\n");
-
-    let output = run_release_validate(repo.path(), &base, true);
-    assert!(output.status.success());
-    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
-    assert_eq!(parsed["effective_classification"], "exempt");
-}
-
-#[test]
-fn metadata_only_changes_fail_without_release_preparation() {
-    let repo = init_repo();
-    let base = head(repo.path());
-    add_fragment(
+    // Add, modify, delete and rename across every non-shipped area.
+    write_file(repo.path(), "openspec/config.yaml", "schema: spec-driven\n");
+    write_file(repo.path(), "openspec/specs/x/spec.md", "new\n");
+    run_git(repo.path(), &["rm", "-q", ".specify/scripts/old.sh"]);
+    run_git(
         repo.path(),
-        "metadata-only",
-        "patch",
-        "Prepare release metadata",
-        false,
+        &["mv", ".claude/commands/old.md", ".claude/commands/new.md"],
     );
-    write_file(
-        repo.path(),
-        "Cargo.toml",
-        "[package]\nname = \"fixture\"\nversion = \"0.6.1\"\nedition = \"2021\"\n",
-    );
+    run_git(repo.path(), &["mv", "docs/rename-me.md", "docs/renamed.md"]);
+    write_file(repo.path(), "specs/099-old/spec.md", "edited\n");
+    write_file(repo.path(), "tests/new.rs", "// new\n");
+    write_file(repo.path(), ".github/workflows/ci.yml", "name: CI\n");
+    let head_ref = commit_all(repo.path(), "tooling only");
 
-    let output = run_release_validate(repo.path(), &base, false);
-    assert!(!output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("metadata-only changes require release_preparation: true"));
+    let output = run_release_validate_with_head_ref(repo.path(), &base, &head_ref, true);
+    let parsed = json(&output);
+    assert!(output.status.success(), "{parsed}");
+    assert_eq!(parsed["shipped_inputs"], serde_json::json!([]));
+    assert_eq!(parsed["required_version"], "0.6.0");
 }
 
 #[test]
-fn binary_file_in_exempt_path_does_not_cause_governance_error() {
+fn binary_file_in_non_shipped_path_passes() {
     let repo = init_repo();
     let base = head(repo.path());
-    write_binary_file(repo.path(), "docs/diagram.png");
-
-    let output = run_release_validate(repo.path(), &base, true);
-    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
-    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
-    assert_eq!(parsed["effective_classification"], "exempt");
-}
-
-#[test]
-fn workflow_change_is_context_dependent_exempt_without_release_metadata() {
-    // FR-010a: workflow changes MAY be exempt when they do not affect release,
-    // verification, or operator-facing behavior. The governance check cannot
-    // perform content analysis, so non-behavioral workflow edits are exempt by
-    // default; contributors who make behavioral changes declare release intent.
-    let repo = init_repo();
-    let base = head(repo.path());
-    write_file(
-        repo.path(),
-        ".github/workflows/ci.yml",
-        "name: PR CI\non:\n  pull_request:\njobs:\n  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: cargo test\n",
-    );
+    let path = repo.path().join("docs/diagram.png");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).unwrap();
 
     let output = run_release_validate(repo.path(), &base, true);
     assert!(
         output.status.success(),
-        "workflow edits are context-dependent exempt by default (FR-010a); stdout: {}",
-        String::from_utf8_lossy(&output.stdout)
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
-    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
-    assert_eq!(parsed["effective_classification"], "exempt");
 }
 
 #[test]
-fn non_workflow_github_file_is_exempt_without_release_metadata() {
+fn archiving_a_none_change_in_its_own_change_set_needs_no_bump() {
     let repo = init_repo();
-    let base = head(repo.path());
-    // CODEOWNERS and other .github/ administrative files are exempt.
-    write_file(repo.path(), ".github/CODEOWNERS", "* @maintainer\n");
+    add_active_change(repo.path(), "tidy-docs", "none", None);
+    let base = commit_all(repo.path(), "propose tidy-docs");
 
-    let output = run_release_validate(repo.path(), &base, true);
-    assert!(
-        output.status.success(),
-        "non-workflow .github/ edits must not require release metadata; stdout: {}",
-        String::from_utf8_lossy(&output.stdout)
+    std::fs::create_dir_all(repo.path().join("openspec/changes/archive")).unwrap();
+    run_git(
+        repo.path(),
+        &[
+            "mv",
+            "openspec/changes/tidy-docs",
+            "openspec/changes/archive/2026-12-01-tidy-docs",
+        ],
     );
-    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
-    assert_eq!(parsed["effective_classification"], "exempt");
+    let head_ref = commit_all(repo.path(), "archive tidy-docs");
+
+    let output = run_release_validate_with_head_ref(repo.path(), &base, &head_ref, true);
+    let parsed = json(&output);
+    assert!(output.status.success(), "{parsed}");
+    assert_eq!(parsed["archived_changes"][0]["intent"], "none");
+    assert_eq!(parsed["required_version"], "0.6.0");
 }
 
 #[test]
-fn provenance_state_json_fixture_is_releasable() {
+fn embedded_skill_document_is_a_shipped_input() {
     let repo = init_repo();
     let base = head(repo.path());
     write_file(
         repo.path(),
-        "tests/fixtures/provenance_state/valid-success.json",
-        "{\"schema_version\": 1, \"last_run\": \"success\"}\n",
+        "specs/016-source-repository-layout/skill/SKILL.md",
+        "# Skill\n",
     );
 
     let output = run_release_validate(repo.path(), &base, true);
     assert!(!output.status.success());
-    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
-    assert_eq!(parsed["effective_classification"], "releasable");
-}
-
-#[test]
-fn provenance_state_json_fixture_passes_with_full_release_metadata() {
-    let repo = init_repo();
-    let base = head(repo.path());
-    write_file(
-        repo.path(),
-        "tests/fixtures/provenance_state/valid-success.json",
-        "{\"schema_version\": 1, \"last_run\": \"success\"}\n",
+    let parsed = json(&output);
+    assert_eq!(failure_rules(&parsed), ["shipped_input_without_release"]);
+    assert_eq!(
+        parsed["shipped_inputs"],
+        serde_json::json!(["specs/016-source-repository-layout/skill/SKILL.md"])
     );
-    full_release_metadata(repo.path(), "fix-provenance-contract", "patch", "Fix provenance state contract fixture");
-
-    let output = run_release_validate(repo.path(), &base, true);
-    assert!(output.status.success());
-    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
-    assert_eq!(parsed["effective_classification"], "releasable");
 }
 
 #[test]
-fn verification_artifact_json_fixture_is_releasable() {
+fn proposal_only_dependency_bump_releases_as_patch() {
     let repo = init_repo();
     let base = head(repo.path());
-    write_file(
+    // A Cargo.lock edit (dependency bump) is a shipped input.
+    let lock = std::fs::read_to_string(repo.path().join("Cargo.lock")).unwrap();
+    write_file(repo.path(), "Cargo.lock", &format!("{lock}\n"));
+    add_archived_change(
         repo.path(),
-        "tests/fixtures/verification/artifacts/run-result-passed.json",
-        "{\"status\": \"passed\"}\n",
-    );
-
-    let output = run_release_validate(repo.path(), &base, true);
-    assert!(!output.status.success());
-    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
-    assert_eq!(parsed["effective_classification"], "releasable");
-}
-
-#[test]
-fn verification_artifact_json_fixture_passes_with_full_release_metadata() {
-    let repo = init_repo();
-    let base = head(repo.path());
-    write_file(
-        repo.path(),
-        "tests/fixtures/verification/artifacts/run-result-passed.json",
-        "{\"status\": \"passed\"}\n",
-    );
-    full_release_metadata(repo.path(), "fix-verification-artifact", "patch", "Fix verification artifact contract fixture");
-
-    let output = run_release_validate(repo.path(), &base, true);
-    assert!(output.status.success());
-    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
-    assert_eq!(parsed["effective_classification"], "releasable");
-}
-
-#[test]
-fn metadata_only_changes_pass_with_release_preparation() {
-    let repo = init_repo();
-    let base = head(repo.path());
-    add_fragment(
-        repo.path(),
-        "release-prep",
+        "2026-12-01-bump-deps",
         "patch",
-        "Prepare the next release",
-        true,
+        Some("Bump dependencies"),
     );
-    write_file(
-        repo.path(),
-        "Cargo.toml",
-        "[package]\nname = \"fixture\"\nversion = \"0.6.1\"\nedition = \"2021\"\n",
-    );
-    let changelog = std::fs::read_to_string(repo.path().join("CHANGELOG.md"))
-        .expect("read changelog")
-        .replace(
-            "<!-- core-ops-release:start -->\n<!-- core-ops-release:end -->",
-            "<!-- core-ops-release:start -->\n### Changed\n\n- Prepare the next release\n<!-- core-ops-release:end -->",
-        );
-    std::fs::write(repo.path().join("CHANGELOG.md"), changelog).expect("write changelog");
 
-    let output = run_release_validate(repo.path(), &base, false);
-    assert!(output.status.success());
+    let output = run_release_validate(repo.path(), &base, true);
+    let parsed = json(&output);
+    assert_eq!(parsed["releasing_changes"][0]["intent"], "patch");
+    assert_eq!(parsed["required_version"], "0.6.1");
 }

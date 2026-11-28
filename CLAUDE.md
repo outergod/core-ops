@@ -29,69 +29,51 @@ changes/                      # Release intent fragments
 cargo build --locked --bin core-ops --bin core-ops-verify --bin core-ops-release
 cargo test
 cargo clippy --all-targets -- -D warnings
-cargo run --bin core-ops-release -- validate --base-ref HEAD^
+cargo run --bin core-ops-release -- validate --base-ref origin/master
 ```
 
 ## Release Governance
 
-The `core-ops-release` binary governs the release process. Subcommands:
+Release intent lives in the OpenSpec change behind the work. Every
+`proposal.md` ends with:
 
-```bash
-# Preview what CHANGELOG.md will look like from current changes/ fragments
-cargo run --bin core-ops-release -- changelog
+```md
+## Release
 
-# Validate that the current change set is releasable (run before every commit/PR)
-cargo run --bin core-ops-release -- validate --base-ref HEAD^
-
-# Promote [Unreleased] → [<version>] and delete the consumed fragments.
-# CI runs this automatically on master push; humans rarely need it.
-cargo run --bin core-ops-release -- promote --version <X.Y.Z>
+- Intent: none | patch | minor | major
+- Note: One-line CHANGELOG entry (required unless the intent is none)
 ```
 
-**Fragment lifecycle (humans):**
+Declare `major` whenever a public CLI, file format or contract is removed or
+renamed; governance cannot detect breaking changes itself. Work without spec
+deltas (dependency bumps, small fixes) is a **proposal-only change**:
+`openspec new change <name>`, a short proposal with a Release section,
+`skip_specs: true` in its `.openspec.yaml`, then `openspec archive <name>`.
 
-1. **Create** `changes/<feature-id>.md` when starting a releasable change.
-2. **Keep** it through the PR and until merge. The fragment populates the
-   `[Unreleased]` block via `core-ops-release changelog --write`.
-3. **Do not delete** the fragment by hand — the post-merge promote step
-   in CI deletes it after the release is tagged.
+**Shipped inputs** are `src/`, `systemd/`, `build.rs`, `Cargo.toml`,
+`Cargo.lock`, `rust-toolchain.toml`, `README.md`, `LICENSE`, and files embedded
+via `include_bytes!`/`include_str!` (`EMBEDDED_SHIPPED_INPUTS` in
+`src/core/release_governance.rs`; a unit test enforces the list). A change set
+that touches a shipped input must archive at least one change with intent
+`patch` or higher. All other paths are exempt.
 
-**Release flow on master push (CI):**
+Release bookkeeping happens in the PR:
 
-1. `validate` re-checks the merged tree.
-2. `promote --version <Cargo.toml>` moves the rendered `[Unreleased]`
-   body into a new `## [<version>] - <date>` section, empties the
-   `[Unreleased]` markers, and removes every consumed fragment under
-   `changes/`. The promote commit is pushed back to master with
-   `[skip ci]` so it doesn't loop.
-3. `gh release create v<version>` publishes the GitHub Release at the
-   merge SHA, which also creates the git tag.
+```bash
+openspec archive <name>        # only changes archived in the change set count
+cargo run --bin core-ops-release -- prepare --base-ref origin/master
+cargo run --bin core-ops-release -- validate --base-ref origin/master
+```
 
-`promote` is idempotent: if the tag already exists on origin the whole
-release job short-circuits, and a stale fragment left behind from a
-prior partial run is swept on the next master push.
+`prepare` sets `Cargo.toml` and `Cargo.lock` to the base version bumped by the
+highest archived intent (validation requires an exact match) and writes the
+`## [x.y.z] - <date>` CHANGELOG section from the archived notes. It is
+idempotent; re-run it after a rebase. Never edit earlier release sections.
 
-**Repo-level prerequisites for the promote step**: master is governed
-by a Ruleset that requires PR-based merges, so the bot push needs a
-bypass. The `core-ops-release` GitHub App is installed on this repo
-and listed as a bypass actor on the master ruleset; the workflow
-mints a short-lived installation token via
-`actions/create-github-app-token@v1` using the repo-level `APP_ID`
-variable and `APP_PRIVATE_KEY` secret. If this workflow is ever
-forked or replanted in another repo, those four pieces (App
-installation + ruleset bypass + `APP_ID` + `APP_PRIVATE_KEY`) must
-be reproduced or the promote step will fail with a 403 on push.
-
-**CHANGELOG.md is machine-managed** between `<!-- core-ops-release:start -->`
-and `<!-- core-ops-release:end -->`. Never edit that section by hand.
-For PR work, render with `core-ops-release changelog --write`.
-
-**Declared vs required bump**: `release_intent` in the fragment must be ≥ the bump
-inferred from file changes (`patch` for modified source, `minor` for added source,
-`major` for deleted/renamed source). Declaring a higher intent than required is allowed
-(e.g. `major` when only source was added) because the governance model cannot detect
-breaking changes inside modified files. Use `major` whenever a public CLI surface is
-removed or renamed.
+On a master push, CI validates the pushed range as one change set and, when
+release `v<Cargo.toml version>` does not exist yet, publishes it with notes from
+the committed CHANGELOG section. CI never pushes to master and needs no GitHub
+App or extra secrets.
 
 ## Code Style
 

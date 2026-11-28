@@ -5,10 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on Keep a Changelog, and this project uses semantic
 versioning for public release policy decisions.
 
-## [Unreleased]
+## [3.0.0] - 2026-11-28
 
-<!-- core-ops-release:start -->
-<!-- core-ops-release:end -->
+### Changed
+
+- Release governance now derives release intent from OpenSpec changes. The `changes/` fragments, `core-ops-release promote` and `core-ops-release changelog` are removed; `core-ops-release prepare` writes the version bump and CHANGELOG section in the PR, and CI only tags and publishes.
 
 ## [2.2.4] - 2026-05-07
 

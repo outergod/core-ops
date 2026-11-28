@@ -1,18 +1,54 @@
 use std::fs;
 use std::path::Path;
 
-fn repo_root() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
+fn read(relative: &str) -> String {
+    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(relative))
+        .unwrap_or_else(|err| panic!("read {relative}: {err}"))
 }
 
 #[test]
-fn contributor_docs_describe_fragment_path_and_release_preparation() {
-    let agents = fs::read_to_string(repo_root().join("AGENTS.md")).expect("read AGENTS");
-    let docs =
-        fs::read_to_string(repo_root().join("docs/development.md")).expect("read development docs");
-
-    for contents in [agents, docs] {
-        assert!(contents.contains("changes/<change-id>.md"));
-        assert!(contents.contains("release_preparation: true"));
+fn contributor_docs_describe_proposal_release_flow() {
+    for doc in ["CLAUDE.md", "AGENTS.md", "docs/development.md"] {
+        let contents = read(doc);
+        for snippet in [
+            "## Release",
+            "Intent: none",
+            "Note",
+            "skip_specs: true",
+            "openspec archive <name>",
+            "core-ops-release -- prepare --base-ref",
+            "core-ops-release -- validate --base-ref",
+            "shipped input",
+        ] {
+            assert!(contents.contains(snippet), "{doc} is missing: {snippet}");
+        }
+        for retired in [
+            "changes/<",
+            "release_preparation",
+            "core-ops-release -- promote",
+            "core-ops-release -- changelog",
+            "core-ops-release:start",
+            "APP_PRIVATE_KEY",
+        ] {
+            assert!(
+                !contents.contains(retired),
+                "{doc} still mentions: {retired}"
+            );
+        }
     }
+}
+
+#[test]
+fn release_fragment_directory_is_gone() {
+    assert!(!Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("changes")
+        .exists());
+}
+
+#[test]
+fn proposal_rule_requires_release_section() {
+    let config = read("openspec/config.yaml");
+    assert!(config.contains("## Release"));
+    assert!(config.contains("Intent: none|patch|minor|major"));
+    assert!(config.contains("Note:"));
 }
