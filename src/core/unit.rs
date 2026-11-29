@@ -32,16 +32,6 @@ pub fn template_unit_parts(name: &str) -> Option<(String, String)> {
     Some((unit[..=at].to_string(), unit[at + 1..].to_string()))
 }
 
-/// The unit file that gives `unit` its own definition instead of `template`:
-/// `site-build@.container` and `site-build@main.service` → `site-build@main.container`.
-/// systemd loads that file, when present, instead of the template.
-pub fn template_instance_unit_file(template: &str, unit: &str) -> Option<String> {
-    let (prefix, suffix) = template_unit_parts(template)?;
-    let instance = unit.strip_prefix(&prefix)?.strip_suffix(&suffix)?;
-    let (stem, ext) = template.rsplit_once('.')?;
-    Some(format!("{stem}{instance}.{ext}"))
-}
-
 pub fn systemd_unit_for_quadlet_file(unit_file: &str) -> String {
     if is_template_unit_file(unit_file) {
         // Quadlet and systemd put the kind suffix before the `@`:
@@ -141,10 +131,7 @@ fn join_values(values: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        is_template_unit_file, systemd_unit_for_quadlet_file, template_instance_pattern,
-        template_instance_unit_file,
-    };
+    use super::{is_template_unit_file, systemd_unit_for_quadlet_file, template_instance_pattern};
 
     #[test]
     fn template_files_are_recognized_by_a_trailing_at_in_the_stem() {
@@ -253,23 +240,5 @@ mod tests {
             systemd_unit_for_quadlet_file("alpha.volume"),
             "alpha-volume.service"
         );
-    }
-
-    #[test]
-    fn template_instance_unit_files_insert_the_instance_after_the_at() {
-        assert_eq!(
-            template_instance_unit_file("site-build@.container", "site-build@main.service"),
-            Some("site-build@main.container".to_string())
-        );
-        assert_eq!(
-            template_instance_unit_file("backup@.timer", "backup@daily.timer"),
-            Some("backup@daily.timer".to_string())
-        );
-        assert_eq!(
-            template_instance_unit_file("lan@.network", "lan-network@main.service"),
-            Some("lan@main.network".to_string())
-        );
-        assert_eq!(template_instance_unit_file("site-build@.container", "other@main.service"), None);
-        assert_eq!(template_instance_unit_file("alpha.container", "alpha.service"), None);
     }
 }

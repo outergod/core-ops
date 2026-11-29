@@ -10,7 +10,7 @@
 
 - [x] 2.1 Skip template workloads in `read_systemd_units` (`src/io/observed.rs`) so no `systemctl show` runs for a template unit (unit-activation/Templates are never queried); add a test that observes a quadlet dir containing `site-build@.container`, desired and not desired, and succeeds with no unit entry for `site-build@.service`
 - [x] 2.2 Add `ObservedState.template_instances` and `read_template_instances` (design D3, D4): run `systemctl list-units` per observed template except volume templates, keep `active`/`activating`/`reloading` units, re-filter by exact prefix/suffix, and on non-zero exit warn and store nothing; put the output parsing in a pure function with unit tests for oneshot `activating`, an excluded `inactive` instance, an escaped `\x2d` name and a failure that only warns
-- [x] 2.3 Drop listed units that have their own unit file on the host (`site-build@main.container` next to `site-build@.container`) from a template's instances (unit-activation/Instance with its own unit file); add a unit test for the file-name mapping and an observation test with both files installed
+- [x] 2.3 Keep only listed units whose `FragmentPath` is the template unit (unit-activation/Instance with its own unit file), so ordinary and independently installed units such as `site-build@main.container` or an unmanaged `backup@daily.timer` are not instances; add unit tests for the fragment parsing and an observation test with a unit that has its own fragment
 
 ## 3. Planning
 
@@ -28,7 +28,7 @@
 
 - [x] 5.1 Add `--restart-instances` to `PlanArgs` and `ApplyArgs` (`src/cli/args.rs`) and `restart_template_instances` to `ReconcileDependencies`, set at every construction site in `src/main.rs` and `src/cli/` (explain always `false`, rollback honors the flag) (design D9); extend the args tests so the flag parses for `plan` and `apply`, defaults to off and is rejected for `explain`
 - [x] 5.2 Add `--restart-instances` to `AgentArgs` and resolve `CORE_OPS_RESTART_INSTANCES` in `src/main.rs` (`1|true` on, unset/empty/`0|false` off, anything else fails with `invalid CORE_OPS_RESTART_INSTANCES value: <value>` before state is read) and pass it through `AgentConfig` (host-agent/Agent template instance restart opt-in); add tests in `tests/integration/test_agent_service.rs` for the default, the env opt-in, flag precedence and the invalid value
-- [x] 5.3 Document templates (including manual wiring of volume and network templates via `Requires=<p>-volume@%i.service`), instance handling and `--restart-instances` in the README and in the plan/apply `after_help` text, and update the bundled `core-ops skill` guidance on `@` file names after moving it from frozen `specs/016-…/skill/` to `skill/core-ops-source-repo/SKILL.md` (embed path, `EMBEDDED_SHIPPED_INPUTS`, governance tests); verify `core-ops plan --help` and `core-ops apply --help` show the flag
+- [x] 5.3 Document templates (including manual wiring of volume and network templates via `Requires=<p>-volume@%i.service`), instance handling and `--restart-instances` in the README and in the plan/apply `after_help` text, and update the bundled `core-ops skill` guidance on `@` file names after copying it from frozen `specs/016-…/skill/` to `skill/core-ops-source-repo/SKILL.md`, leaving the original unchanged (embed path, `EMBEDDED_SHIPPED_INPUTS`, governance tests); verify `core-ops plan --help` and `core-ops apply --help` show the flag
 
 ## 6. VM scenario
 

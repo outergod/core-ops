@@ -49,8 +49,8 @@ The command is called without a shell. It parses the UNIT and ACTIVE columns, ke
 - *Alternative: SUB state `running`.* Rejected. The motivating builds are oneshot units, which stay `activating` for the whole run.
 - *Alternative: everything not inactive, including `failed`.* Rejected. Stopping or restarting failed instances is a recovery action nobody requested.
 
-A listed unit whose own file is on the host (`site-build@main.container` next to `site-build@.container`) is dropped, because systemd loads that file instead of the template.
-- *Alternative: ask systemd for each instance's `SourcePath`.* Rejected. One more `systemctl` call per instance, for the same answer the observed file list already gives.
+A listed unit counts only if systemd loaded it from the template: one `systemctl show --property=Id,FragmentPath` per template with listed units keeps those whose fragment is the template unit (`site-build@.service`, `backup@.timer`). A failed query is handled like a failed listing.
+- *Alternative: compare against the observed workload files.* Rejected. Native units outside core-ops are not observed, so an independent `backup@daily.timer` would be taken for an instance of a managed `backup@.timer`.
 
 ### D5: Templates leave verification, recovery and restart classification
 `verify_state` filters templates out, so no `VerificationResult` exists for them. They therefore never appear in convergence targets, are never classified `recover`, and explain never reports them `failed`. The deterministic planner skips templates in both dependency-driven restart rules, using the same predicate on `object_id`, so a template whose config prerequisite changes stays `no_op`; its running instances are reported through D6/D7 instead. The executable config pass never restarts a template anyway, because its runtime unit is never in `observed.units`.

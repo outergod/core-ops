@@ -71,11 +71,15 @@ core-ops SHALL find a template's running instances by listing loaded units that 
 - **THEN** core-ops does not list instances of `cache@.volume`, and no plan stops or restarts `cache-volume@main.service`
 
 ### Requirement: Instance with its own unit file
-A unit matching a template's instance pattern SHALL NOT count as an instance of that template when the host has its own unit file, the template file name with the instance inserted after `@`. systemd loads that file instead of the template, so the unit is an ordinary unit.
+A unit matching a template's instance pattern SHALL count as an instance of that template only when systemd loaded it from the template, as reported by the unit's `FragmentPath`. A unit with its own unit file SHALL NOT count, whether or not core-ops manages that file.
 
 #### Scenario: Ordinary container next to its template
 - **WHEN** `site-build@.container` and `site-build@main.container` are both installed and `site-build@main.service` is active
 - **THEN** `site-build@main.service` is not listed as an instance of `site-build@.container`, and no template change stops or restarts it
+
+#### Scenario: Independently installed unit
+- **WHEN** core-ops manages `backup@.timer`, and `backup@daily.timer` is installed outside core-ops and active
+- **THEN** `backup@daily.timer` is not listed as an instance, and removing `backup@.timer` does not stop it
 
 ### Requirement: Instance discovery failure is not fatal
 When listing a template's instances fails, core-ops SHALL log a warning naming the template and the error, SHALL continue as if the template had no running instances, and SHALL NOT fail the command because of it.

@@ -1227,7 +1227,7 @@ fn write_template_systemctl_stub(dir: &Path, log_path: &Path, fail_restart: bool
         ""
     };
     let script = format!(
-        "#!/bin/sh\necho \"$@\" >> \"{log}\"\ncase \"$1\" in\n  is-system-running)\n    echo running\n    ;;\n  show)\n    echo ActiveState=active\n    echo UnitFileState=enabled\n    ;;\n  list-units)\n    echo \"site-build@main.service loaded activating start start site-build@main\"\n    ;;\n{fail}esac\nexit 0\n",
+        "#!/bin/sh\necho \"$@\" >> \"{log}\"\ncase \"$1\" in\n  is-system-running)\n    echo running\n    ;;\n  show)\n    if [ \"$2\" = \"--property=Id,FragmentPath\" ]; then\n      echo Id=site-build@main.service\n      echo FragmentPath=/run/systemd/generator/site-build@.service\n      exit 0\n    fi\n    echo ActiveState=active\n    echo UnitFileState=enabled\n    ;;\n  list-units)\n    echo \"site-build@main.service loaded activating start start site-build@main\"\n    ;;\n{fail}esac\nexit 0\n",
         log = log_path.display()
     );
     let bin_path = dir.join("systemctl");

@@ -14,7 +14,9 @@ use core_ops::io::systemd::SYSTEMD_UNIT_DIR_ENV;
 
 /// A `systemctl` stub that behaves like systemd for templates: `show` of a
 /// template unit fails, and `list-units` reports `site-build@main.service` as
-/// activating. Every invocation is appended to `<dir>/systemctl.log`.
+/// activating. `show --property=Id,FragmentPath` reports a unit's own fragment
+/// when `<dir>/own-<unit>` exists and the template's otherwise. Every
+/// invocation is appended to `<dir>/systemctl.log`.
 pub fn write_template_systemctl_stub(dir: &Path) {
     let log = dir.join("systemctl.log");
     let script = format!(
@@ -25,6 +27,19 @@ case "$1" in
     echo "running"
     ;;
   show)
+    if [ "$2" = "--property=Id,FragmentPath" ]; then
+      shift 3
+      for unit in "$@"; do
+        echo "Id=$unit"
+        if [ -e "{dir}/own-$unit" ]; then
+          echo "FragmentPath=/etc/systemd/system/$unit"
+        else
+          echo "FragmentPath=/run/systemd/generator/$(echo "$unit" | sed 's/@[^.]*\./@./')"
+        fi
+        echo
+      done
+      exit 0
+    fi
     case "$2" in
       *@.service|*@.timer|*@.socket)
         echo "Failed to get properties: Unit name $2 is neither a valid invocation ID nor unit name." >&2
@@ -45,7 +60,8 @@ case "$1" in
 esac
 exit 0
 "#,
-        log = log.display()
+        log = log.display(),
+        dir = dir.display()
     );
     let bin_path = dir.join("systemctl");
     fs::write(&bin_path, script).expect("write systemctl stub");
@@ -186,7 +202,9 @@ fn unit_with_its_own_file_is_not_a_template_instance() {
     let env = StubEnv::new();
     let contents = "[Container]\nImage=alpine\n";
     fs::write(env.quadlet_dir().join("site-build@.container"), contents).expect("template");
-    fs::write(env.quadlet_dir().join("site-build@main.container"), contents).expect("ordinary");
+    // systemd loads `site-build@main.service` from its own unit file, which
+    // core-ops neither manages nor observes.
+    fs::write(env.dir.path().join("own-site-build@main.service"), "").expect("marker");
 
     let observed = read_observed_state(&env.quadlet_dir(), None, None).expect("observe");
 
@@ -195,6 +213,9 @@ fn unit_with_its_own_file_is_not_a_template_instance() {
         "{:?}",
         observed.template_instances
     );
-    let units: Vec<&str> = observed.units.iter().map(|u| u.unit_name.as_str()).collect();
-    assert!(units.contains(&"site-build@main.service"), "{units:?}");
+    let log = env.log();
+    assert!(
+        log.contains("show --property=Id,FragmentPath -- site-build@main.service"),
+        "{log}"
+    );
 }

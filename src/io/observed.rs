@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -11,7 +11,6 @@ use crate::core::types::{
 use crate::io::repo::NATIVE_UNIT_MANAGED_MARKER;
 use crate::core::unit::{
     is_template_unit_file, systemd_unit_for_quadlet_file, template_instance_pattern,
-    template_instance_unit_file,
     template_unit_parts,
 };
 use crate::io::quadlet::{
@@ -455,10 +454,6 @@ fn read_systemd_units(
 /// templates, keyed by template file name. A failed listing only warns
 /// (unit-activation/Instance discovery failure is not fatal).
 fn read_template_instances(workloads: &[Workload]) -> BTreeMap<String, Vec<String>> {
-    let unit_files: BTreeSet<&str> = workloads
-        .iter()
-        .map(|workload| workload.systemd_unit_name.as_str())
-        .collect();
     let mut instances = BTreeMap::new();
     for workload in workloads {
         let template = workload.systemd_unit_name.as_str();
@@ -468,47 +463,52 @@ fn read_template_instances(workloads: &[Workload]) -> BTreeMap<String, Vec<Strin
         let Some(pattern) = template_instance_pattern(template) else {
             continue;
         };
-        let listing = Command::new("systemctl")
-            .args([
-                "list-units",
-                "--full",
-                "--plain",
-                "--no-legend",
-                "--no-pager",
-                "--state=active,activating,reloading",
-            ])
-            .arg(&pattern)
-            .output()
-            .map(|output| InstanceListing {
-                success: output.status.success(),
-                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-            })
-            .unwrap_or_else(|err| InstanceListing {
-                success: false,
-                stdout: String::new(),
-                stderr: err.to_string(),
-            });
-        match template_instances_from_listing(template, &listing) {
+        let listing = run_systemctl_listing(&[
+            "list-units",
+            "--full",
+            "--plain",
+            "--no-legend",
+            "--no-pager",
+            "--state=active,activating,reloading",
+            &pattern,
+        ]);
+        let units = match template_instances_from_listing(template, &listing) {
+            Ok(units) if units.is_empty() => continue,
+            Ok(units) => units,
+            Err(warning) => {
+                log::warn!("{warning}");
+                continue;
+            }
+        };
+        // A unit loaded from its own unit file is not an instance of the
+        // template (unit-activation/Instance with its own unit file).
+        let mut args = vec!["show", "--property=Id,FragmentPath", "--"];
+        args.extend(units.iter().map(String::as_str));
+        match units_loaded_from_template(template, &run_systemctl_listing(&args)) {
+            Ok(units) if units.is_empty() => {}
             Ok(units) => {
-                // A unit with its own file on the host is loaded from that
-                // file, not the template (unit-activation/Instance with its
-                // own unit file).
-                let units: Vec<String> = units
-                    .into_iter()
-                    .filter(|unit| match template_instance_unit_file(template, unit) {
-                        Some(file) => !unit_files.contains(file.as_str()),
-                        None => true,
-                    })
-                    .collect();
-                if !units.is_empty() {
-                    instances.insert(template.to_string(), units);
-                }
+                instances.insert(template.to_string(), units);
             }
             Err(warning) => log::warn!("{warning}"),
         }
     }
     instances
+}
+
+fn run_systemctl_listing(args: &[&str]) -> InstanceListing {
+    Command::new("systemctl")
+        .args(args)
+        .output()
+        .map(|output| InstanceListing {
+            success: output.status.success(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        })
+        .unwrap_or_else(|err| InstanceListing {
+            success: false,
+            stdout: String::new(),
+            stderr: err.to_string(),
+        })
 }
 
 pub(crate) struct InstanceListing {
@@ -548,6 +548,45 @@ pub(crate) fn template_instances_from_listing(
             (running && !instance.is_empty()).then(|| unit.to_string())
         })
         .collect();
+    units.sort();
+    units.dedup();
+    Ok(units)
+}
+
+/// Keeps the units of a `systemctl show --property=Id,FragmentPath` listing
+/// whose fragment is the template unit itself (`site-build@.service`). A unit
+/// with its own unit file has its own fragment and is not an instance.
+pub(crate) fn units_loaded_from_template(
+    template: &str,
+    listing: &InstanceListing,
+) -> Result<Vec<String>, String> {
+    if !listing.success {
+        return Err(format!(
+            "template instance discovery failed for {template}: {}",
+            listing.stderr.trim()
+        ));
+    }
+    let template_unit = systemd_unit_for_quadlet_file(template);
+    let mut units = Vec::new();
+    for block in listing.stdout.split("\n\n") {
+        let mut id = None;
+        let mut fragment = None;
+        for line in block.lines() {
+            if let Some(value) = line.strip_prefix("Id=") {
+                id = Some(value.trim());
+            } else if let Some(value) = line.strip_prefix("FragmentPath=") {
+                fragment = Some(value.trim());
+            }
+        }
+        if let (Some(id), Some(fragment)) = (id, fragment) {
+            let from_template = Path::new(fragment)
+                .file_name()
+                .is_some_and(|name| name == template_unit.as_str());
+            if from_template {
+                units.push(id.to_string());
+            }
+        }
+    }
     units.sort();
     units.dedup();
     Ok(units)
@@ -682,7 +721,8 @@ fn map_enabled_state(value: &str) -> EnabledState {
 #[cfg(test)]
 mod tests {
     use super::{
-        read_native_passive_units, template_instances_from_listing, InstanceListing, Workload,
+        read_native_passive_units, template_instances_from_listing, units_loaded_from_template,
+        InstanceListing, Workload,
     };
 
     fn listing(stdout: &str) -> InstanceListing {
@@ -747,6 +787,45 @@ mod tests {
             )
         );
     }
+    #[test]
+    fn units_with_their_own_fragment_are_not_instances() {
+        let out = listing(concat!(
+            "Id=site-build@main.service\n",
+            "FragmentPath=/run/systemd/generator/site-build@.service\n",
+            "\n",
+            "Id=site-build@own.service\n",
+            "FragmentPath=/run/systemd/generator/site-build@own.service\n",
+        ));
+        assert_eq!(
+            units_loaded_from_template("site-build@.container", &out),
+            Ok(vec!["site-build@main.service".to_string()])
+        );
+        let native = listing(concat!(
+            "Id=backup@daily.timer\n",
+            "FragmentPath=/etc/systemd/system/backup@daily.timer\n",
+            "\n",
+            "Id=backup@weekly.timer\n",
+            "FragmentPath=/usr/lib/systemd/system/backup@.timer\n",
+        ));
+        assert_eq!(
+            units_loaded_from_template("backup@.timer", &native),
+            Ok(vec!["backup@weekly.timer".to_string()])
+        );
+    }
+
+    #[test]
+    fn failed_fragment_query_yields_a_warning_naming_the_template() {
+        let out = InstanceListing {
+            success: false,
+            stdout: String::new(),
+            stderr: "Access denied\n".to_string(),
+        };
+        assert_eq!(
+            units_loaded_from_template("backup@.timer", &out),
+            Err("template instance discovery failed for backup@.timer: Access denied".to_string())
+        );
+    }
+
     use crate::core::types::{
         Boundaries, BoundaryScope, DesiredState, EnabledState, Invariant, QuadletType,
         RestartPolicy,
