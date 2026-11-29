@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on Keep a Changelog, and this project uses semantic
 versioning for public release policy decisions.
 
+## [3.1.0] - 2026-11-29
+
+### Changed
+
+- Fix `core-ops-verify` steps stalling on large command output, and disable automatic OS updates on verification guests so they no longer reboot mid-run.
+- Support template quadlets and template units (`name@.container`, `.volume`, `.network` and native kinds): core-ops writes and reloads them without starting or querying the template, lists running instances in `plan`, stops them on removal, and restarts them on a template or config change with the new `--restart-instances` flag.
+
 ## [3.0.0] - 2026-11-28
 
 ### Changed
