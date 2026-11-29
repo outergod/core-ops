@@ -86,7 +86,7 @@ pub(crate) fn socket_trigger_map(workloads: &[Workload]) -> BTreeMap<String, Vec
 /// `<socket-unit-name>.d/`, sorted lex by file name. Last non-empty
 /// assignment wins; an empty assignment (`Service=`) resets to the default
 /// `<stem>.service`.
-fn effective_socket_target_service(socket: &Workload, all: &[Workload]) -> String {
+pub(crate) fn effective_socket_target_service(socket: &Workload, all: &[Workload]) -> String {
     let stem = Path::new(&socket.systemd_unit_name)
         .file_stem()
         .and_then(|s| s.to_str())

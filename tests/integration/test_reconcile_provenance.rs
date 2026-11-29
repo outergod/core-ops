@@ -422,6 +422,7 @@ fn explain_output_supports_single_object_inspection_with_mount_metadata() {
         actions: vec![
             core_ops::core::types::DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "var-lib-demo.mount".to_string(),
                 classification: core_ops::core::types::DeterministicActionClass::Recover,
                 reason: "runtime reconciliation required: unit not active: failed".to_string(),
@@ -430,6 +431,7 @@ fn explain_output_supports_single_object_inspection_with_mount_metadata() {
             },
             core_ops::core::types::DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "var-lib-demo.automount".to_string(),
                 classification: core_ops::core::types::DeterministicActionClass::NoOp,
                 reason: "desired, last applied, and actual state already match".to_string(),
@@ -499,6 +501,7 @@ fn humane_explain_output_prioritizes_state_reason_intent_and_identity() {
         actions: vec![
             core_ops::core::types::DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "etc-caddy-Caddyfile.config".to_string(),
                 classification: core_ops::core::types::DeterministicActionClass::NoOp,
                 reason: "declarative state matches desired state".to_string(),
@@ -507,6 +510,7 @@ fn humane_explain_output_prioritizes_state_reason_intent_and_identity() {
             },
             core_ops::core::types::DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "frontend.network".to_string(),
                 classification: core_ops::core::types::DeterministicActionClass::NoOp,
                 reason: "declarative state matches desired state".to_string(),
@@ -515,6 +519,7 @@ fn humane_explain_output_prioritizes_state_reason_intent_and_identity() {
             },
             core_ops::core::types::DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "frontend-data.volume".to_string(),
                 classification: core_ops::core::types::DeterministicActionClass::NoOp,
                 reason: "declarative state matches desired state".to_string(),
@@ -523,6 +528,7 @@ fn humane_explain_output_prioritizes_state_reason_intent_and_identity() {
             },
             core_ops::core::types::DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "whoami.container".to_string(),
                 classification: core_ops::core::types::DeterministicActionClass::NoOp,
                 reason: "declarative state matches desired state".to_string(),

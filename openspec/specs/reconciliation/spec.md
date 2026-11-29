@@ -81,7 +81,7 @@ A config file add, change or remove SHALL NOT restart a consumer whose runtime u
 - **THEN** the plan contains no restart actions
 
 ### Requirement: Config restart deduplication
-Each consuming workload SHALL get at most one config-driven restart per plan, even when several of its config files change. A config-driven restart SHALL be omitted when the plan already restarts that workload, whether the existing restart names the quadlet file or the runtime unit.
+Each consuming workload SHALL get at most one config-driven restart per plan, even when several of its config files change. A config-driven restart SHALL be omitted when the plan already restarts that workload, or starts it again after stopping it for a socket start or restart (quadlet-artifacts Socket start and restart sequence), whether the existing action names the quadlet file or the runtime unit.
 
 #### Scenario: Container and its config both change
 - **WHEN** `app.container` changes and its `/etc/runner/env` also changes while `app.service` is active
@@ -90,6 +90,10 @@ Each consuming workload SHALL get at most one config-driven restart per plan, ev
 #### Scenario: Socket-activated container and its config both change
 - **WHEN** `app.socket` and `app.container` are desired, `app.container` changes and its config file also changes
 - **THEN** the plan contains exactly one restart for `app`
+
+#### Scenario: Socket and consumed config change while the service runs
+- **WHEN** `app.socket` changes, `app.container` is unchanged and references the changed `/etc/runner/env`, and `app.service` is active
+- **THEN** the plan stops `app.service`, restarts `app.socket` and starts `app.service`, and contains no config-driven restart of `app.service`
 
 ### Requirement: Normalized snapshots
 For deterministic planning, desired, last-applied and observed state SHALL each be represented as a snapshot of managed objects keyed by unit file name or config path and sorted by key. Each object SHALL carry its kind, its dependency references and the material fields name, unit name, artifact type, contents, enabled state and restart policy. Objects SHALL be compared by exact equality, so any byte difference in contents is a change.

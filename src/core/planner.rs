@@ -3,7 +3,7 @@ use crate::core::diff::{diff_normalized_snapshots, diff_workloads};
 use crate::core::errors::{CoreError, ValidationError};
 use crate::core::evaluate::dependency_refs_for_workload_state;
 use crate::core::types::{
-    DependencyEdgeKind, DependencyEdgeView, DependencyRelation, DesiredState,
+    ActivatedService, ActivatedServiceDisposition, DependencyEdgeKind, DependencyEdgeView, DependencyRelation, DesiredState,
     DeterministicActionClass, DeterministicPlannedAction, DeterministicReconciliationPlan,
     DiffItem, DiffKind, FailureClass, GeneratedUnitSet, ManagedObjectKind, ManagedObjectRef,
     MountDeclaration, MountDependency, NormalizedSnapshot, ObservedState, PlanAction,
@@ -14,6 +14,7 @@ use crate::core::types::{
 };
 use crate::core::unit::{is_template_unit_file, systemd_unit_for_quadlet_file};
 use crate::core::validation::{detect_semantic_dependency_cycle, validate_desired_state};
+use crate::core::verify::effective_socket_target_service;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
@@ -53,6 +54,7 @@ pub fn plan_with_instance_restarts(
     let socket_stems = desired_socket_stems(&desired.workloads);
     let container_stems = desired_container_stems(&desired.workloads);
     let automount_stems = desired_automount_stems(&desired.workloads);
+    let mut per_diff = Vec::with_capacity(diffs.len());
     for diff in &diffs {
         let quadlet_type = diff
             .desired
@@ -68,18 +70,23 @@ pub fn plan_with_instance_restarts(
             &container_stems,
             &automount_stems,
         );
+        let mut entry = Vec::new();
         if diff.kind == DiffKind::Remove {
             // Running instances stop before their template file goes away.
-            let stops = instance_actions(
+            entry = instance_actions(
                 &instance_dispositions,
                 &diff.name,
                 TemplateInstanceDisposition::Stop,
                 PlanActionType::StopUnit,
             );
-            actions.extend(stops);
         }
-        actions.append(&mut diff_actions);
+        entry.append(&mut diff_actions);
+        per_diff.push(entry);
     }
+    let socket_service_actions =
+        socket_restart_sequence(&diffs, &mut per_diff, desired, observed);
+    actions.extend(per_diff.into_iter().flatten());
+    actions.extend(socket_service_actions.iter().cloned());
 
     // Dependent-restart pass: schedule RestartUnit for containers whose config
     // files changed, were added (when container already running), or were removed.
@@ -111,9 +118,12 @@ pub fn plan_with_instance_restarts(
         // actions_for_diff (which may use runtime names such as "app.service"
         // for socket-activated containers) match the runtime_name key we
         // compute below for workloads.
+        // A service the socket service pass starts again after its stop
+        // counts as restarted (reconciliation/Config restart deduplication).
         let mut already_restarted: HashSet<String> = actions
             .iter()
             .filter(|a| a.action_type == PlanActionType::RestartUnit)
+            .chain(socket_service_actions.iter())
             .map(|a| systemd_unit_for_quadlet_file(&a.target))
             .collect();
 
@@ -173,6 +183,162 @@ pub fn plan_with_instance_restarts(
 
     enforce_plan_boundaries(&plan)?;
     Ok(plan)
+}
+
+/// Precondition prefix marking a stop, start or restart of the service a
+/// changed socket activates (quadlet-artifacts/Socket start and restart
+/// sequence); the rest names the plan entry whose diff carries it
+/// (`activated service for traefik.socket`). A stop carries one per entry.
+pub const SOCKET_SERVICE_PRECONDITION: &str = "activated service for ";
+
+/// quadlet-artifacts/Socket start and restart sequence and Socket restart
+/// ordering. Leaves exactly one start or restart per created or changed
+/// socket, in the first diff that carries one; stops each active service of
+/// those sockets in that diff, right before the socket action; and returns
+/// the socket service pass, which starts or restarts each such service once
+/// after all diff actions. Starts and restarts of those services are dropped
+/// from container and created-socket diffs and moved into the pass.
+fn socket_restart_sequence(
+    diffs: &[DiffItem],
+    per_diff: &mut [Vec<PlanAction>],
+    desired: &DesiredState,
+    observed: &ObservedState,
+) -> Vec<PlanAction> {
+    let diff_type = |diff: &DiffItem| {
+        diff.desired
+            .as_ref()
+            .or(diff.observed.as_ref())
+            .map(|workload| workload.quadlet_type.clone())
+    };
+    let is_socket_action = |action: &PlanAction, socket: &str| {
+        matches!(
+            action.action_type,
+            PlanActionType::StartUnit | PlanActionType::RestartUnit
+        ) && action.target == socket
+    };
+
+    // Socket set: socket unit -> index of the diff that carries its single
+    // start or restart (the first in plan order).
+    let mut carriers: Vec<(String, usize)> = Vec::new();
+    for (index, diff) in diffs.iter().enumerate() {
+        let socket = match diff_type(diff) {
+            Some(QuadletType::Socket) if diff.kind != DiffKind::Remove => diff.name.clone(),
+            Some(QuadletType::SocketDropIn) => match socket_unit_from_dropin_name(&diff.name) {
+                Some(socket) => socket,
+                None => continue,
+            },
+            _ => continue,
+        };
+        if carriers.iter().any(|(known, _)| *known == socket) {
+            continue;
+        }
+        if per_diff[index]
+            .iter()
+            .any(|action| is_socket_action(action, &socket))
+        {
+            carriers.push((socket, index));
+        }
+    }
+    for (socket, carrier) in &carriers {
+        for (index, actions) in per_diff.iter_mut().enumerate() {
+            if index != *carrier {
+                actions.retain(|action| !is_socket_action(action, socket));
+            }
+        }
+    }
+
+    // Services those sockets activate, resolved on desired state, in the
+    // plan order of their first carrier.
+    let created_sockets: HashSet<&str> = diffs
+        .iter()
+        .filter(|diff| diff.kind == DiffKind::Add && diff_type(diff) == Some(QuadletType::Socket))
+        .map(|diff| diff.name.as_str())
+        .collect();
+    let mut services: Vec<(String, Vec<usize>)> = Vec::new();
+    for (socket, carrier) in &carriers {
+        let Some(workload) = desired.workloads.iter().find(|workload| {
+            workload.quadlet_type == QuadletType::Socket && workload.systemd_unit_name == *socket
+        }) else {
+            continue;
+        };
+        let service = effective_socket_target_service(workload, &desired.workloads);
+        match services.iter_mut().find(|(known, _)| *known == service) {
+            Some((_, list)) => list.push(*carrier),
+            None => services.push((service, vec![*carrier])),
+        }
+    }
+
+    let mut pass = Vec::new();
+    for (service, service_carriers) in &services {
+        // Moved starts: the service's own container diff and created-socket
+        // diffs no longer start or restart it before the socket action.
+        let mut restart = false;
+        let mut start = false;
+        for (diff, actions) in diffs.iter().zip(per_diff.iter_mut()) {
+            let moves = match diff_type(diff) {
+                Some(QuadletType::Container) => true,
+                Some(QuadletType::Socket) => created_sockets.contains(diff.name.as_str()),
+                _ => false,
+            };
+            if !moves {
+                continue;
+            }
+            actions.retain(|action| {
+                let moved = systemd_unit_for_quadlet_file(&action.target) == *service;
+                match action.action_type {
+                    PlanActionType::RestartUnit if moved => restart = true,
+                    PlanActionType::StartUnit if moved => start = true,
+                    _ => return true,
+                }
+                false
+            });
+        }
+
+        let active = observed.units.iter().any(|unit| {
+            unit.unit_name == *service && unit.active_state == UnitActiveState::Active
+        });
+        let mut preconditions = Vec::new();
+        if active {
+            let entries = service_carriers
+                .iter()
+                .map(|carrier| format!("{SOCKET_SERVICE_PRECONDITION}{}", diffs[*carrier].name))
+                .collect::<Vec<_>>();
+            let first = service_carriers[0];
+            let socket = &carriers
+                .iter()
+                .find(|(_, carrier)| *carrier == first)
+                .expect("carrier of a resolved service")
+                .0;
+            let position = per_diff[first]
+                .iter()
+                .position(|action| is_socket_action(action, socket))
+                .expect("carrier holds its socket action");
+            per_diff[first].insert(
+                position,
+                PlanAction {
+                    action_type: PlanActionType::StopUnit,
+                    target: service.clone(),
+                    preconditions: entries.clone(),
+                    postconditions: Vec::new(),
+                },
+            );
+            preconditions = entries.into_iter().take(1).collect();
+        }
+        let action_type = if restart {
+            PlanActionType::RestartUnit
+        } else if active || start {
+            PlanActionType::StartUnit
+        } else {
+            continue;
+        };
+        pass.push(PlanAction {
+            action_type,
+            target: service.clone(),
+            preconditions,
+            postconditions: Vec::new(),
+        });
+    }
+    pass
 }
 
 /// Desired workloads whose contents reference the config file `config_name`
@@ -307,6 +473,34 @@ pub fn annotate_template_instances(
     for action in &mut plan.actions {
         if let Some(notes) = dispositions.get(&action.object_id) {
             action.template_instances = notes.clone();
+        }
+    }
+}
+
+/// Attaches the socket restart sequence to the plan entry of every socket or
+/// socket drop-in whose diff carries it (operator-output/Plan entry activated
+/// service). Read from the executable plan after the activation guard, so it
+/// never names a step the guard removed.
+pub fn annotate_activated_services(
+    plan: &mut DeterministicReconciliationPlan,
+    executable: &ReconciliationPlan,
+) {
+    for stop in executable
+        .actions
+        .iter()
+        .filter(|action| action.action_type == PlanActionType::StopUnit)
+    {
+        for entry in stop
+            .preconditions
+            .iter()
+            .filter_map(|condition| condition.strip_prefix(SOCKET_SERVICE_PRECONDITION))
+        {
+            if let Some(action) = plan.actions.iter_mut().find(|a| a.object_id == entry) {
+                action.activated_service = Some(ActivatedService {
+                    unit: stop.target.clone(),
+                    disposition: ActivatedServiceDisposition::StopStart,
+                });
+            }
         }
     }
 }
@@ -553,6 +747,7 @@ pub fn plan_deterministic_reconciliation_with_runtime(
         };
         actions.push(DeterministicPlannedAction {
             template_instances: Vec::new(),
+            activated_service: None,
             object_id: object_id.clone(),
             classification,
             reason: action_reason(
@@ -631,6 +826,7 @@ pub fn plan_deterministic_reconciliation_with_runtime(
     for object_id in delete_ids {
         actions.push(DeterministicPlannedAction {
             template_instances: Vec::new(),
+            activated_service: None,
             object_id,
             classification: DeterministicActionClass::Delete,
             reason: "actual object is outside desired snapshot".to_string(),
@@ -998,12 +1194,6 @@ fn actions_for_diff(
             if should_restart_service_for_container(quadlet_type.as_ref(), name, socket_stems) {
                 actions.push(action(
                     PlanActionType::RestartUnit,
-                    &format!("{}.service", stem_for_unit_name(name).unwrap_or(name)),
-                ));
-            }
-            if should_start_service_for_socket(quadlet_type.as_ref(), name, container_stems) {
-                actions.push(action(
-                    PlanActionType::StartUnit,
                     &format!("{}.service", stem_for_unit_name(name).unwrap_or(name)),
                 ));
             }

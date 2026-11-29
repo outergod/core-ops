@@ -1,0 +1,122 @@
+scenario_id: accepted-socket-restart-active-service
+title: Changing a socket's listen address while its service runs stops the service, restarts the socket and starts the service again
+description: A socket-activated service runs; the socket's ListenStream= changes. Apply must stop the service, restart the socket and start the service again instead of failing on systemd's "Socket service already active, refusing".
+scenario_classes:
+  - regression_detection
+source: accepted
+behavioral_claim: When an existing socket changes while the service it activates is active, plan shows `activated_service` for that service on the socket's entry, and apply stops the service, restarts the socket and starts the service again, leaving the new listener bound and the service active.
+rationale: Regression guard for socket-restart-sequence (field report on traefik.socket, ListenStream= change while traefik.service ran). Before the fix the planner restarted the socket directly, systemd refused because the service was active, apply failed halfway and the old listener stayed in place.
+environment:
+  profile: single-blessed-vm
+fixtures:
+  repo_fixture: tests/fixtures/verification/repos/socket-restart-history
+  revision_under_test: listen-v2
+  repository_evolution:
+    history_fixture: tests/fixtures/verification/repos/socket-restart-history
+    revisions:
+      - listen-v1
+      - listen-v2
+    states:
+      - valid
+      - valid
+    transition_expectations:
+      - initial apply converges with frontend.socket and frontend.service active
+      - the ListenStream= change stops frontend.service, restarts frontend.socket and starts frontend.service again
+steps:
+  - step_id: boot
+    step_type: boot
+    target: guest
+  - step_id: init-listen-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: listen-v1
+  - step_id: apply-listen-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: service-and-socket-active
+    step_type: guest_command
+    target: guest
+    command: sudo systemctl is-active frontend.service frontend.socket
+  - step_id: init-listen-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: listen-v2
+      force: true
+  - step_id: plan-listen-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: plan
+      host: test-vm
+      mode: humane
+  - step_id: apply-listen-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: new-listener-only
+    step_type: guest_command
+    target: guest
+    command: "sudo sh -lc 'ss -ltn | grep -qF 127.0.0.1:18081 && ! ss -ltn | grep -qE \":18080[[:space:]]\"'"
+  - step_id: service-active-after-change
+    step_type: guest_command
+    target: guest
+    command: sudo systemctl is-active frontend.service
+assertions:
+  - assertion_id: init-listen-v1-succeeded
+    assertion_type: step_exit_code_is
+    target: init-listen-v1
+    expected_state: "0"
+    failure_message: Init of listen-v1 did not exit successfully.
+  - assertion_id: apply-listen-v1-converged
+    assertion_type: step_stdout_contains
+    target: apply-listen-v1
+    expected_state: "Outcome: converged"
+    failure_message: Initial apply did not report converged outcome.
+  - assertion_id: service-and-socket-active
+    assertion_type: step_exit_code_is
+    target: service-and-socket-active
+    expected_state: "0"
+    failure_message: frontend.service and frontend.socket were not both active after the initial apply (scenario precondition).
+  - assertion_id: init-listen-v2-succeeded
+    assertion_type: step_exit_code_is
+    target: init-listen-v2
+    expected_state: "0"
+    failure_message: Init of listen-v2 did not exit successfully.
+  - assertion_id: plan-shows-activated-service
+    assertion_type: step_stdout_contains
+    target: plan-listen-v2
+    expected_state: "service frontend.service will be stopped for the socket change and started again"
+    failure_message: Plan did not show that frontend.service is stopped and started again for the socket change.
+  - assertion_id: apply-listen-v2-succeeded
+    assertion_type: step_exit_code_is
+    target: apply-listen-v2
+    expected_state: "0"
+    failure_message: Apply of the ListenStream= change failed — systemd refused the socket restart because frontend.service was still active (regression check for the socket restart sequence).
+  - assertion_id: apply-listen-v2-converged
+    assertion_type: step_stdout_contains
+    target: apply-listen-v2
+    expected_state: "Outcome: converged"
+    failure_message: Apply of the ListenStream= change did not report converged outcome.
+  - assertion_id: new-listener-only
+    assertion_type: step_exit_code_is
+    target: new-listener-only
+    expected_state: "0"
+    failure_message: The host does not listen on 127.0.0.1:18081 only — the old :18080 listener stayed in place or the new one is missing.
+  - assertion_id: service-active-after-change
+    assertion_type: step_exit_code_is
+    target: service-active-after-change
+    expected_state: "0"
+    failure_message: frontend.service was not active after the socket change — the restart sequence did not start it again.
