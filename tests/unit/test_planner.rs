@@ -65,6 +65,7 @@ fn observed_state(workloads: Vec<Workload>) -> ObservedState {
         observed_revision_id: Some("obs".to_string()),
         units: Vec::new(),
         workloads,
+        template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
     }
@@ -824,4 +825,319 @@ fn config_delete_restart_matches_volume_source_with_leading_whitespace() {
         "Volume= source with leading whitespace must still trigger Restart, got {:?}",
         app_action.classification
     );
+}
+
+// ---- Template units (unit-activation) ----
+
+use core_ops::core::planner::{plan_with_instance_restarts, template_instance_dispositions};
+use core_ops::core::types::{
+    ObservedUnit, PlanActionType, TemplateInstanceDisposition, TemplateInstanceNote,
+    UnitActiveState,
+};
+
+const TEMPLATE: &str = "site-build@.container";
+const INSTANCE: &str = "site-build@main.service";
+const ENV: &str = "/etc/site-build/env";
+
+fn file_workload(file_name: &str, quadlet_type: QuadletType, contents: &str) -> Workload {
+    Workload {
+        name: file_name
+            .rsplit_once('.')
+            .filter(|_| quadlet_type != QuadletType::ConfigFile)
+            .map_or(file_name, |(stem, _)| stem)
+            .to_string(),
+        quadlet_type,
+        quadlet_contents: contents.to_string(),
+        systemd_unit_name: file_name.to_string(),
+        enabled_state: EnabledState::Enabled,
+        restart_policy: RestartPolicy::Always,
+    }
+}
+
+fn template(contents: &str) -> Workload {
+    file_workload(TEMPLATE, QuadletType::Container, contents)
+}
+
+fn env_config(contents: &str) -> Workload {
+    file_workload(ENV, QuadletType::ConfigFile, contents)
+}
+
+fn with_instances(mut observed: ObservedState, template: &str, units: &[&str]) -> ObservedState {
+    observed.template_instances.insert(
+        template.to_string(),
+        units.iter().map(|unit| unit.to_string()).collect(),
+    );
+    observed
+}
+
+fn actions_of(plan: &core_ops::core::types::ReconciliationPlan) -> Vec<(PlanActionType, String)> {
+    plan.actions
+        .iter()
+        .map(|action| (action.action_type.clone(), action.target.clone()))
+        .collect()
+}
+
+fn activation_targets(plan: &core_ops::core::types::ReconciliationPlan) -> Vec<String> {
+    plan.actions
+        .iter()
+        .filter(|action| {
+            matches!(
+                action.action_type,
+                PlanActionType::StartUnit | PlanActionType::RestartUnit | PlanActionType::StopUnit
+            )
+        })
+        .map(|action| action.target.clone())
+        .collect()
+}
+
+#[test]
+fn new_template_is_written_and_reloaded_only() {
+    let desired = desired_state(vec![template("[Container]\nImage=a\n")]);
+    let plan = plan(&desired, &observed_state(Vec::new())).expect("plan");
+    assert_eq!(
+        actions_of(&plan),
+        vec![
+            (PlanActionType::WriteQuadlet, TEMPLATE.to_string()),
+            (PlanActionType::ReloadSystemd, TEMPLATE.to_string()),
+        ]
+    );
+}
+
+#[test]
+fn changed_template_is_rewritten_and_reloaded_only() {
+    let desired = desired_state(vec![template("[Container]\nImage=b\n")]);
+    let observed = observed_state(vec![template("[Container]\nImage=a\n")]);
+    let plan = plan(&desired, &observed).expect("plan");
+    assert_eq!(
+        actions_of(&plan),
+        vec![
+            (PlanActionType::WriteQuadlet, TEMPLATE.to_string()),
+            (PlanActionType::ReloadSystemd, TEMPLATE.to_string()),
+        ]
+    );
+}
+
+#[test]
+fn template_socket_never_activates_its_template_service() {
+    let desired = desired_state(vec![
+        file_workload("app@.socket", QuadletType::Socket, "[Socket]\nListenStream=1\n"),
+        file_workload("app@.container", QuadletType::Container, "[Container]\nImage=a\n"),
+        file_workload("app@.socket.d/10.conf", QuadletType::SocketDropIn, "[Socket]\n"),
+    ]);
+    let new_plan = plan(&desired, &observed_state(Vec::new())).expect("plan");
+    assert!(activation_targets(&new_plan).is_empty(), "{:?}", actions_of(&new_plan));
+
+    let changed = observed_state(vec![
+        file_workload("app@.socket", QuadletType::Socket, "[Socket]\nListenStream=2\n"),
+        file_workload("app@.container", QuadletType::Container, "[Container]\nImage=b\n"),
+        file_workload("app@.socket.d/10.conf", QuadletType::SocketDropIn, "[Socket]\nX=1\n"),
+    ]);
+    let changed_plan = plan(&desired, &changed).expect("plan");
+    assert!(
+        activation_targets(&changed_plan).is_empty(),
+        "{:?}",
+        actions_of(&changed_plan)
+    );
+}
+
+#[test]
+fn config_consumed_by_a_template_never_restarts_the_template_unit() {
+    let contents = format!("[Container]\nImage=a\nEnvironmentFile={ENV}\n");
+    let mut desired = desired_state(vec![template(&contents), env_config("B=2\n")]);
+    desired.managed_config_paths = vec![ENV.to_string()];
+    let mut observed = observed_state(vec![template(&contents), env_config("B=1\n")]);
+    // Even if a unit entry for the template existed, it must not be restarted.
+    observed.units.push(ObservedUnit {
+        unit_name: "site-build@.service".to_string(),
+        active_state: UnitActiveState::Active,
+        enabled_state: EnabledState::Enabled,
+    });
+    let plan = plan(&desired, &observed).expect("plan");
+    assert!(activation_targets(&plan).is_empty(), "{:?}", actions_of(&plan));
+}
+
+fn instance_note(disposition: TemplateInstanceDisposition) -> TemplateInstanceNote {
+    TemplateInstanceNote {
+        unit: INSTANCE.to_string(),
+        disposition,
+    }
+}
+
+#[test]
+fn removed_template_stops_running_instances_before_removal() {
+    let desired = desired_state(Vec::new());
+    let observed = with_instances(
+        observed_state(vec![template("[Container]\n")]),
+        TEMPLATE,
+        &[INSTANCE],
+    );
+    let plan = plan(&desired, &observed).expect("plan");
+    assert_eq!(
+        actions_of(&plan),
+        vec![
+            (PlanActionType::StopUnit, INSTANCE.to_string()),
+            (PlanActionType::RemoveQuadlet, TEMPLATE.to_string()),
+            (PlanActionType::ReloadSystemd, TEMPLATE.to_string()),
+        ]
+    );
+    assert_eq!(
+        plan.actions[0].preconditions,
+        vec![format!("template instance of {TEMPLATE}")]
+    );
+    assert_eq!(
+        template_instance_dispositions(&desired, &observed, false)
+            .get(TEMPLATE)
+            .cloned(),
+        Some(vec![instance_note(TemplateInstanceDisposition::Stop)])
+    );
+}
+
+#[test]
+fn removed_template_without_instances_has_no_stop() {
+    let plan = plan(
+        &desired_state(Vec::new()),
+        &observed_state(vec![template("[Container]\n")]),
+    )
+    .expect("plan");
+    assert!(activation_targets(&plan).is_empty(), "{:?}", actions_of(&plan));
+}
+
+#[test]
+fn changed_template_restarts_instances_only_with_the_flag() {
+    let desired = desired_state(vec![template("[Container]\nImage=b\n")]);
+    let observed = with_instances(
+        observed_state(vec![template("[Container]\nImage=a\n")]),
+        TEMPLATE,
+        &[INSTANCE],
+    );
+
+    let default_plan = plan(&desired, &observed).expect("plan");
+    assert!(activation_targets(&default_plan).is_empty());
+    assert_eq!(
+        template_instance_dispositions(&desired, &observed, false)
+            .get(TEMPLATE)
+            .cloned(),
+        Some(vec![instance_note(TemplateInstanceDisposition::KeepsOldDefinition)])
+    );
+
+    let restart_plan = plan_with_instance_restarts(&desired, &observed, true).expect("plan");
+    assert_eq!(
+        actions_of(&restart_plan),
+        vec![
+            (PlanActionType::WriteQuadlet, TEMPLATE.to_string()),
+            (PlanActionType::ReloadSystemd, TEMPLATE.to_string()),
+            (PlanActionType::RestartUnit, INSTANCE.to_string()),
+        ]
+    );
+    assert_eq!(
+        restart_plan.actions[2].preconditions,
+        vec![format!("template instance of {TEMPLATE}")]
+    );
+}
+
+#[test]
+fn unchanged_template_is_left_alone_with_the_flag() {
+    let desired = desired_state(vec![template("[Container]\n")]);
+    let observed = with_instances(
+        observed_state(vec![template("[Container]\n")]),
+        TEMPLATE,
+        &[INSTANCE],
+    );
+    let plan = plan_with_instance_restarts(&desired, &observed, true).expect("plan");
+    assert!(plan.actions.is_empty(), "{:?}", actions_of(&plan));
+    assert!(template_instance_dispositions(&desired, &observed, true).is_empty());
+}
+
+#[test]
+fn config_change_reaches_template_instances() {
+    let contents = format!("[Container]\nImage=a\nEnvironmentFile={ENV}\n");
+    let mut desired = desired_state(vec![template(&contents), env_config("B=2\n")]);
+    desired.managed_config_paths = vec![ENV.to_string()];
+    let observed = with_instances(
+        observed_state(vec![template(&contents), env_config("B=1\n")]),
+        TEMPLATE,
+        &[INSTANCE],
+    );
+
+    let default_plan = plan(&desired, &observed).expect("plan");
+    assert!(activation_targets(&default_plan).is_empty());
+    assert_eq!(
+        template_instance_dispositions(&desired, &observed, false)
+            .get(TEMPLATE)
+            .cloned(),
+        Some(vec![instance_note(TemplateInstanceDisposition::KeepsOldDefinition)])
+    );
+
+    let restart_plan = plan_with_instance_restarts(&desired, &observed, true).expect("plan");
+    assert_eq!(
+        actions_of(&restart_plan),
+        vec![
+            (PlanActionType::WriteQuadlet, ENV.to_string()),
+            (PlanActionType::RestartUnit, INSTANCE.to_string()),
+        ]
+    );
+}
+
+#[test]
+fn config_removal_reaches_template_instances() {
+    let contents = format!("[Container]\nImage=a\nEnvironmentFile=-{ENV}\n");
+    let desired = desired_state(vec![template(&contents)]);
+    let observed = with_instances(
+        observed_state(vec![template(&contents), env_config("B=1\n")]),
+        TEMPLATE,
+        &[INSTANCE],
+    );
+    assert_eq!(
+        template_instance_dispositions(&desired, &observed, true)
+            .get(TEMPLATE)
+            .cloned(),
+        Some(vec![instance_note(TemplateInstanceDisposition::Restart)])
+    );
+}
+
+#[test]
+fn template_and_config_changing_together_restart_each_instance_once() {
+    let old = format!("[Container]\nImage=a\nEnvironmentFile={ENV}\n");
+    let new = format!("[Container]\nImage=b\nEnvironmentFile={ENV}\n");
+    let mut desired = desired_state(vec![template(&new), env_config("B=2\n")]);
+    desired.managed_config_paths = vec![ENV.to_string()];
+    let observed = with_instances(
+        observed_state(vec![template(&old), env_config("B=1\n")]),
+        TEMPLATE,
+        &["site-build@a.service", "site-build@b.service"],
+    );
+    let plan = plan_with_instance_restarts(&desired, &observed, true).expect("plan");
+    assert_eq!(
+        activation_targets(&plan),
+        vec!["site-build@a.service", "site-build@b.service"]
+    );
+}
+
+#[test]
+fn volume_template_instances_get_no_instance_actions() {
+    let volume = "cache@.volume";
+    let desired = desired_state(vec![file_workload(volume, QuadletType::Volume, "[Volume]\nX=2\n")]);
+    let observed = with_instances(
+        observed_state(vec![file_workload(volume, QuadletType::Volume, "[Volume]\nX=1\n")]),
+        volume,
+        &["cache-volume@main.service"],
+    );
+    let plan = plan_with_instance_restarts(&desired, &observed, true).expect("plan");
+    assert!(activation_targets(&plan).is_empty(), "{:?}", actions_of(&plan));
+    let removal = plan_with_instance_restarts(&desired_state(Vec::new()), &observed, true)
+        .expect("plan");
+    assert!(activation_targets(&removal).is_empty(), "{:?}", actions_of(&removal));
+}
+
+#[test]
+fn replanning_after_a_template_change_has_no_instance_actions() {
+    let contents = "[Container]\nImage=b\n";
+    let desired = desired_state(vec![template(contents)]);
+    let observed = with_instances(
+        observed_state(vec![template(contents)]),
+        TEMPLATE,
+        &[INSTANCE],
+    );
+    let plan = plan_with_instance_restarts(&desired, &observed, true).expect("plan");
+    assert!(plan.actions.is_empty(), "{:?}", actions_of(&plan));
 }

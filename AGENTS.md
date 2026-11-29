@@ -20,6 +20,7 @@ Principles live in `docs/constitution.md`.
 ```text
 src/                 # Rust source (core-ops, core-ops-verify, core-ops-release)
 systemd/             # Shipped systemd units
+skill/               # Bundled agent skill served by `core-ops skill` (shipped)
 tests/unit/          # Unit tests
 tests/integration/   # Integration tests
 tests/fixtures/      # Fixtures, including accepted VM verification scenarios

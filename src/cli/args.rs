@@ -16,6 +16,7 @@ const PLAN_AFTER_HELP: &str = "Examples:
   core-ops plan
   core-ops plan --host edge-01
   core-ops plan --source-repo ./my-repo --host edge-01
+  core-ops plan --restart-instances
 
 Init'd mode (default, no --source-repo): requires prior initialization
 via 'core-ops init'. Repository and ref are sourced exclusively from
@@ -30,7 +31,13 @@ For long-lived tracking, run 'core-ops init <repo> <ref>' once and omit
 
 Human-readable plan headers keep the immutable target revision primary and
 render a meaningful requested ref secondarily, for example:
-  454ac5f1 (demo-uat-v1) → 221145e6 (demo-uat-v2)";
+  454ac5f1 (demo-uat-v1) → 221145e6 (demo-uat-v2)
+
+Template units (stem ending in '@', such as site-build@.container) are written
+and reloaded but never started, stopped or queried themselves. The plan lists
+each running instance under its template: it keeps the old definition until
+its next start, will be restarted (--restart-instances), or will be stopped
+when the template is removed.";
 
 const APPLY_AFTER_HELP: &str = "Examples:
   core-ops apply
@@ -39,6 +46,7 @@ const APPLY_AFTER_HELP: &str = "Examples:
   core-ops apply --rollback-to rev-1
   core-ops apply --rollback-to rev-1 --rollback-plan-only
   core-ops apply --source-repo ./my-repo --host edge-01
+  core-ops apply --restart-instances
 
 Init'd mode (default, no --source-repo): requires prior initialization
 via 'core-ops init'. Repository and ref are sourced exclusively from
@@ -58,7 +66,14 @@ structured convergence output instead of retrying indefinitely.
 
 Default human summaries contain only counts and overall outcome. Managed
 transition headers keep immutable revisions primary and render meaningful
-current/prior requested refs secondarily when available.";
+current/prior requested refs secondarily when available.
+
+Template units (stem ending in '@', such as site-build@.container) are written
+and reloaded but never started, stopped or queried themselves. When a template
+or a config file it references changes, running instances keep the old
+definition until their next start; --restart-instances restarts them after the
+reload, interrupting work in progress. Removing a template stops its running
+instances.";
 
 const STATUS_AFTER_HELP: &str = "Examples:
   core-ops status
@@ -165,6 +180,10 @@ pub struct PlanArgs {
     /// Show full diff hunks and include zero-value summary counts.
     #[arg(long, short = 'v', conflicts_with = "json")]
     pub verbose: bool,
+    /// Preview restarting running instances of changed templates, as
+    /// `apply --restart-instances` would do.
+    #[arg(long)]
+    pub restart_instances: bool,
 }
 
 #[derive(Args, Debug)]
@@ -201,6 +220,11 @@ pub struct ApplyArgs {
     /// Skip systemd daemon-reload after applying changes.
     #[arg(long)]
     pub no_reload: bool,
+    /// Restart running instances of changed templates after the reload.
+    /// Interrupts work in progress, such as a running oneshot build. Without
+    /// it, running instances keep the old definition until their next start.
+    #[arg(long)]
+    pub restart_instances: bool,
     /// Roll back to a previously retained successful revision.
     #[arg(long)]
     pub rollback_to: Option<String>,
@@ -240,6 +264,10 @@ pub struct AgentArgs {
     /// Skip systemd daemon-reload after applying changes.
     #[arg(long)]
     pub no_reload: bool,
+    /// Restart running instances of changed templates. Without the flag,
+    /// CORE_OPS_RESTART_INSTANCES=1|true enables it.
+    #[arg(long)]
+    pub restart_instances: bool,
 }
 
 #[derive(Args, Debug)]
@@ -504,6 +532,46 @@ mod tests {
         assert!(
             err.to_string().contains("--source-repo")
                 || err.to_string().contains("unexpected"),
+            "expected unexpected-argument error: {err}"
+        );
+    }
+
+    #[test]
+    fn restart_instances_parses_for_plan_and_apply_and_defaults_off() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).expect("parses");
+        match parse(&["core-ops", "plan", "--restart-instances"]).command {
+            Commands::Plan(args) => assert!(args.restart_instances),
+            _ => panic!("expected Plan subcommand"),
+        }
+        match parse(&["core-ops", "apply", "--restart-instances", "--json"]).command {
+            Commands::Apply(args) => assert!(args.restart_instances),
+            _ => panic!("expected Apply subcommand"),
+        }
+        match parse(&["core-ops", "agent", "--restart-instances"]).command {
+            Commands::Agent(args) => assert!(args.restart_instances),
+            _ => panic!("expected Agent subcommand"),
+        }
+        match parse(&["core-ops", "plan"]).command {
+            Commands::Plan(args) => assert!(!args.restart_instances),
+            _ => panic!("expected Plan subcommand"),
+        }
+        match parse(&["core-ops", "apply"]).command {
+            Commands::Apply(args) => assert!(!args.restart_instances),
+            _ => panic!("expected Apply subcommand"),
+        }
+    }
+
+    #[test]
+    fn explain_rejects_restart_instances() {
+        let err = Cli::try_parse_from([
+            "core-ops",
+            "explain",
+            "--restart-instances",
+            "caddy.container",
+        ])
+        .expect_err("explain must reject --restart-instances");
+        assert!(
+            err.to_string().contains("--restart-instances"),
             "expected unexpected-argument error: {err}"
         );
     }

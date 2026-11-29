@@ -36,6 +36,7 @@ fn repeated_failure_detection_stops_after_bounded_retry_budget() {
     let desired = desired_state();
     let observations = Cell::new(0usize);
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| Ok(desired.clone()),
         read_observed: &|_| {
             observations.set(observations.get() + 1);
@@ -47,6 +48,7 @@ fn repeated_failure_detection_stops_after_bounded_retry_budget() {
                     enabled_state: EnabledState::Enabled,
                 }],
                 workloads: Vec::new(),
+                template_instances: Default::default(),
                 last_reconcile_id: None,
                 host_info: Some(HostInfo {
                     hostname: "alpha".to_string(),

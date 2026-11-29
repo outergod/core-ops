@@ -77,6 +77,13 @@ pub enum RepoError {
     /// Two distinct source files compute to the same host destination
     /// path — see FR-011.
     DestinationConflict { target: PathBuf, a: PathBuf, b: PathBuf },
+    /// A template stem (`name@.<ext>`) on a kind that cannot be templated:
+    /// Quadlet gives every pod instance one pod name, and systemd does not
+    /// template mounts or automounts.
+    TemplateUnitNotSupported(PathBuf),
+    /// A `.volume`, `.network` or `.pod` file with text after its `@`, which
+    /// Quadlet turns into an instance of a different template.
+    TemplateInstanceFileNotSupported(PathBuf),
 }
 
 impl From<QuadletError> for RepoError {
@@ -158,6 +165,12 @@ impl std::fmt::Display for RepoError {
                 a.display(),
                 b.display()
             ),
+            RepoError::TemplateUnitNotSupported(path) => {
+                write!(f, "template unit not supported: {}", path.display())
+            }
+            RepoError::TemplateInstanceFileNotSupported(path) => {
+                write!(f, "template instance file not supported: {}", path.display())
+            }
         }
     }
 }
@@ -734,6 +747,7 @@ fn walk_host_service_overlay(
                                 kind: kind.name(),
                             });
                         }
+                        validate_template_name(&target, &target_quadlet_type, &cpath)?;
                         dropins.extend(read_dropins(&cpath, &target)?);
                     } else {
                         return Err(RepoError::LegacyArtifact(cpath));
@@ -1201,6 +1215,28 @@ impl PayloadKind {
     }
 }
 
+/// Template stems are limited to kinds systemd and Quadlet can template, and
+/// Quadlet instance files to containers (source-layout/Template stems by unit
+/// kind, Quadlet instance files are limited to containers).
+fn validate_template_name(
+    unit_name: &str,
+    quadlet_type: &QuadletType,
+    path: &Path,
+) -> Result<(), RepoError> {
+    let stem = unit_name.rsplit_once('.').map_or(unit_name, |(stem, _)| stem);
+    let template = stem.strip_suffix('@');
+    let instance_text = template.unwrap_or(stem).contains('@');
+    match quadlet_type {
+        QuadletType::Pod | QuadletType::Mount | QuadletType::Automount if template.is_some() => {
+            Err(RepoError::TemplateUnitNotSupported(path.to_path_buf()))
+        }
+        QuadletType::Volume | QuadletType::Network | QuadletType::Pod if instance_text => {
+            Err(RepoError::TemplateInstanceFileNotSupported(path.to_path_buf()))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn read_payload_units(
     payload_dir: &Path,
     kind: PayloadKind,
@@ -1234,6 +1270,7 @@ fn read_payload_units(
                 kind: kind.name(),
             });
         }
+        validate_template_name(&file_name, &quadlet_type, &path)?;
         let contents =
             fs::read_to_string(&path).map_err(|err| RepoError::Io(err.to_string()))?;
         artifacts.push(ArtifactSource {
@@ -1285,6 +1322,7 @@ fn read_payload_dropins(
                     kind: kind.name(),
                 });
             }
+            validate_template_name(&target, &target_quadlet_type, &path)?;
             dropins.extend(read_dropins(&path, &target)?);
         } else {
             // A non-`.d` directory in a payload-kind subtree is rejected

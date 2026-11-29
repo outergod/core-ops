@@ -1,7 +1,8 @@
 use crate::core::diff::{diff_contains_mount_workloads, diff_workloads};
 use crate::core::errors::CoreError;
 use crate::core::planner::{
-    plan, plan_deterministic_reconciliation_with_runtime, plan_rollback_reconciliation,
+    plan_deterministic_reconciliation_with_runtime, plan_rollback_reconciliation,
+    plan_with_instance_restarts, template_instance_dispositions,
 };
 use crate::core::retry::{build_retry_observation, RetryObservation};
 use crate::core::types::{
@@ -10,9 +11,9 @@ use crate::core::types::{
     PersistedProvenanceState, PlanAction, PlanActionType, QuadletType, ReconcileMode, ReconcileRun,
     ReconciliationPlan, ReconciliationProvenance, ReconciliationStatus, RevisionDivergence,
     RollbackEligibility, RollbackTargetCandidate, RunStatus, VerificationResult,
-    VerificationStatus,
+    VerificationStatus, Workload,
 };
-use crate::core::unit::systemd_unit_for_quadlet_file;
+use crate::core::unit::{is_template_unit_file, systemd_unit_for_quadlet_file};
 use crate::core::verify::{evaluate_convergence, verify_state};
 use crate::io::state::{
     latest_retained_snapshot_for_scope, resolve_rollback_target, retained_snapshot_for_target,
@@ -27,6 +28,8 @@ pub struct ReconcileDependencies<'a> {
         &crate::core::types::ReconciliationPlan,
         &crate::core::types::DesiredState,
     ) -> Result<(), CoreError>,
+    /// Restart running instances of changed templates (`--restart-instances`).
+    pub restart_template_instances: bool,
 }
 
 pub struct PlanResult {
@@ -34,6 +37,8 @@ pub struct PlanResult {
     pub plan: ReconciliationPlan,
     pub diffs: Vec<DiffItem>,
     pub desired: DesiredState,
+    /// Template instance dispositions the executable plan was built from.
+    pub template_instances: TemplateInstanceDispositions,
 }
 
 pub struct ApplyResult {
@@ -42,7 +47,13 @@ pub struct ApplyResult {
     pub desired: DesiredState,
     pub convergence: Option<DeterministicConvergenceRecord>,
     pub plan: ReconciliationPlan,
+    /// Template instance dispositions the executed plan was built from.
+    pub template_instances: TemplateInstanceDispositions,
 }
+
+/// Running instances per template file name and what the plan does to them.
+pub type TemplateInstanceDispositions =
+    std::collections::BTreeMap<String, Vec<crate::core::types::TemplateInstanceNote>>;
 
 pub struct DeterministicPlanResult {
     pub plan: DeterministicReconciliationPlan,
@@ -131,7 +142,9 @@ pub fn reconcile_plan(deps: &ReconcileDependencies<'_>) -> Result<PlanResult, Co
     let desired = (deps.load_desired)()?;
     let observed = (deps.read_observed)(&desired)?;
 
-    let plan = plan(&desired, &observed)?;
+    let plan = plan_with_instance_restarts(&desired, &observed, deps.restart_template_instances)?;
+    let template_instances =
+        template_instance_dispositions(&desired, &observed, deps.restart_template_instances);
     let diffs = diff_workloads(&desired.workloads, &observed.workloads);
 
     let summary = if diff_contains_mount_workloads(&diffs) {
@@ -152,6 +165,7 @@ pub fn reconcile_plan(deps: &ReconcileDependencies<'_>) -> Result<PlanResult, Co
         plan,
         diffs,
         desired,
+        template_instances,
     })
 }
 
@@ -162,10 +176,12 @@ pub fn reconcile_apply(deps: &ReconcileDependencies<'_>) -> Result<ApplyResult, 
     let verification_results_before =
         normalize_verification_results_for_desired(&desired, verify_state(&desired, &observed));
     let plan = augment_plan_with_recovery_actions(
-        plan(&desired, &observed)?,
+        plan_with_instance_restarts(&desired, &observed, deps.restart_template_instances)?,
         &desired,
         &verification_results_before,
     );
+    let template_instances =
+        template_instance_dispositions(&desired, &observed, deps.restart_template_instances);
 
     if !plan.actions.is_empty() {
         (deps.apply_plan)(&plan, &desired)?;
@@ -237,6 +253,7 @@ pub fn reconcile_apply(deps: &ReconcileDependencies<'_>) -> Result<ApplyResult, 
         desired,
         convergence: None,
         plan,
+        template_instances,
     })
 }
 
@@ -248,7 +265,7 @@ fn augment_plan_with_recovery_actions(
     let recoverable_targets = desired
         .workloads
         .iter()
-        .filter(|workload| workload_supports_runtime_recovery(workload.quadlet_type.clone()))
+        .filter(|workload| workload_supports_runtime_recovery(workload))
         .map(|workload| workload.systemd_unit_name.as_str())
         .collect::<std::collections::BTreeSet<_>>();
 
@@ -292,11 +309,11 @@ fn augment_plan_with_recovery_actions(
     plan
 }
 
-fn workload_supports_runtime_recovery(quadlet_type: QuadletType) -> bool {
+fn workload_supports_runtime_recovery(workload: &Workload) -> bool {
     !matches!(
-        quadlet_type,
+        workload.quadlet_type,
         QuadletType::ConfigFile | QuadletType::SocketDropIn
-    )
+    ) && !is_template_unit_file(&workload.systemd_unit_name)
 }
 
 pub fn reconcile_deterministic_plan(
@@ -416,9 +433,15 @@ pub fn reconcile_apply_with_retry(
 ) -> Result<ApplyResult, CoreError> {
     let mut history = Vec::<RetryObservation>::new();
     let mut last_result = None;
+    let mut first_template_instances = None;
 
     for attempt in 1..=retry_budget.max(1) {
         let mut result = reconcile_apply(deps)?;
+        // Instance actions run in the first attempt; a retry re-plans against
+        // the rewritten templates and finds none, so report the first.
+        let template_instances = first_template_instances
+            .get_or_insert_with(|| result.template_instances.clone());
+        result.template_instances = template_instances.clone();
         let observed = (deps.read_observed)(&result.desired)?;
         let raw_verification_results = verify_state(&result.desired, &observed);
         let observation = build_retry_observation(attempt, &raw_verification_results);

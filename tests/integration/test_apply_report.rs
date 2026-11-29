@@ -101,7 +101,7 @@ fn apply_report_uses_phase_aware_human_and_machine_output() {
     let host_quadlets = temp_dir("core_ops_host_apply_report");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
-    let output = apply_with_report(&core_ops::cli::apply::ApplyTarget::initd(repo.to_str().unwrap(), &rev, None), &host_quadlets, false)
+    let output = apply_with_report(&core_ops::cli::apply::ApplyTarget::initd(repo.to_str().unwrap(), &rev, None), &host_quadlets, false, false)
         .expect("apply report");
 
     assert!(output.human_report.contains("Apply for host"));
@@ -144,7 +144,7 @@ fn apply_report_only_narrates_phases_in_verbose_mode() {
     let host_quadlets = temp_dir("core_ops_host_apply_narration");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
-    let output = apply_with_report(&core_ops::cli::apply::ApplyTarget::initd(repo.to_str().unwrap(), &rev, None), &host_quadlets, false)
+    let output = apply_with_report(&core_ops::cli::apply::ApplyTarget::initd(repo.to_str().unwrap(), &rev, None), &host_quadlets, false, false)
         .expect("apply report");
 
     assert!(!output.human_report.contains("Phases"));
@@ -199,6 +199,7 @@ fn apply_report_distinguishes_first_run_and_recovery_headers() {
         &core_ops::cli::apply::ApplyTarget::initd(repo.to_str().unwrap(), &rev, None),
         &first_run_quadlets,
         false,
+        false,
     )
     .expect("first run apply report");
     assert!(first_run_output.human_report.contains("(first run)"));
@@ -213,6 +214,7 @@ fn apply_report_distinguishes_first_run_and_recovery_headers() {
     let recovery_output = apply_with_report(
         &core_ops::cli::apply::ApplyTarget::initd(repo.to_str().unwrap(), &rev, None),
         &recovery_quadlets,
+        false,
         false,
     )
     .expect("recovery apply report");
@@ -232,6 +234,7 @@ fn apply_report_surfaces_verification_failures_for_unchanged_objects() {
         last_applied_requested_ref: None,
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
+            template_instances: Vec::new(),
             object_id: "frontend.container".to_string(),
             classification: DeterministicActionClass::NoOp,
             reason: "no change".to_string(),
@@ -308,6 +311,7 @@ fn stateless_run_display_state_omits_first_run_and_recovery_suffixes() {
         last_applied_requested_ref: None,
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
+            template_instances: Vec::new(),
             object_id: "frontend.container".to_string(),
             classification: DeterministicActionClass::Update,
             reason: "actual state diverged from desired snapshot".to_string(),
@@ -367,6 +371,7 @@ fn apply_streaming_report_emits_progress_then_terminal_lines() {
         &core_ops::cli::apply::ApplyTarget::initd(repo.to_str().unwrap(), &rev, None),
         &host_quadlets,
         false,
+        false,
         ApplyHumanMode::Default,
         |chunk| transcript.push_str(chunk),
     )
@@ -415,6 +420,7 @@ fn apply_report_fails_when_persisted_state_path_is_unreadable() {
         ),
         &host_quadlets,
         false,
+        false,
     ) {
         Ok(_) => panic!("apply should fail on unreadable state path"),
         Err(err) => err,
@@ -435,6 +441,7 @@ fn apply_report_renders_recovery_actions_as_recovered() {
         last_applied_requested_ref: None,
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
+            template_instances: Vec::new(),
             object_id: "frontend.container".to_string(),
             classification: DeterministicActionClass::Recover,
             reason: "runtime reconciliation required: unit not active: failed".to_string(),
@@ -498,6 +505,7 @@ fn apply_report_hides_unchanged_prerequisites_for_recovery_actions_by_default() 
         scope_id: "host:alpha".to_string(),
         actions: vec![
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "config:/etc/caddy/Caddyfile".to_string(),
                 classification: DeterministicActionClass::NoOp,
                 reason: "no change".to_string(),
@@ -505,6 +513,7 @@ fn apply_report_hides_unchanged_prerequisites_for_recovery_actions_by_default() 
                 semantic_diff: Default::default(),
             },
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "frontend.network".to_string(),
                 classification: DeterministicActionClass::NoOp,
                 reason: "no change".to_string(),
@@ -512,6 +521,7 @@ fn apply_report_hides_unchanged_prerequisites_for_recovery_actions_by_default() 
                 semantic_diff: Default::default(),
             },
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "frontend-data.volume".to_string(),
                 classification: DeterministicActionClass::NoOp,
                 reason: "no change".to_string(),
@@ -519,6 +529,7 @@ fn apply_report_hides_unchanged_prerequisites_for_recovery_actions_by_default() 
                 semantic_diff: Default::default(),
             },
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "frontend.container".to_string(),
                 classification: DeterministicActionClass::Recover,
                 reason: "runtime reconciliation required: unit not active: Failed".to_string(),
@@ -618,6 +629,7 @@ fn apply_header_renders_requested_ref_secondarily_when_meaningful() {
         last_applied_requested_ref: Some("demo-uat-v1".to_string()),
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
+            template_instances: Vec::new(),
             object_id: "frontend.container".to_string(),
             classification: DeterministicActionClass::NoOp,
             reason: "no change".to_string(),
@@ -666,6 +678,7 @@ fn apply_streaming_failure_omits_bare_systemd_error_stub() {
         last_applied_requested_ref: None,
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
+            template_instances: Vec::new(),
             object_id: "frontend.container".to_string(),
             classification: DeterministicActionClass::Update,
             reason: "actual state diverged".to_string(),
@@ -711,6 +724,7 @@ fn apply_interactive_started_event_uses_spinner_line_without_dependency_block() 
         scope_id: "host:alpha".to_string(),
         actions: vec![
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "frontend.container".to_string(),
                 classification: DeterministicActionClass::Update,
                 reason: "actual state diverged".to_string(),
@@ -718,6 +732,7 @@ fn apply_interactive_started_event_uses_spinner_line_without_dependency_block() 
                 semantic_diff: Default::default(),
             },
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "network/frontend.network".to_string(),
                 classification: DeterministicActionClass::NoOp,
                 reason: "matches desired state".to_string(),
@@ -779,6 +794,7 @@ fn apply_interactive_finish_event_starts_on_a_new_line_before_summary() {
         last_applied_requested_ref: None,
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
+            template_instances: Vec::new(),
             object_id: "alpha.container".to_string(),
             classification: DeterministicActionClass::Create,
             reason: "missing from actual state".to_string(),
@@ -825,6 +841,7 @@ fn result_view_preserves_plan_and_apply_continuity() {
         scope_id: "host:alpha".to_string(),
         actions: vec![
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "config:/etc/demo.conf".to_string(),
                 classification: DeterministicActionClass::Update,
                 reason: "actual state diverged from desired snapshot".to_string(),
@@ -837,6 +854,7 @@ fn result_view_preserves_plan_and_apply_continuity() {
                 .collect(),
             },
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "frontend.container".to_string(),
                 classification: DeterministicActionClass::Recover,
                 reason: "runtime reconciliation required: unit not active: Failed".to_string(),
@@ -920,6 +938,7 @@ fn structured_apply_events_can_be_replayed_into_humane_output() {
         last_applied_requested_ref: None,
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
+            template_instances: Vec::new(),
             object_id: "frontend.container".to_string(),
             classification: DeterministicActionClass::Update,
             reason: "actual state diverged from desired snapshot".to_string(),
@@ -966,6 +985,7 @@ fn apply_report_marks_recover_as_failed_when_convergence_failed_actions_use_runt
         last_applied_requested_ref: None,
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
+            template_instances: Vec::new(),
             object_id: "frontend.container".to_string(),
             classification: DeterministicActionClass::Recover,
             reason: "runtime reconciliation required: unit not active: Failed".to_string(),
@@ -1028,6 +1048,7 @@ fn apply_summary_pluralizes_create_counts_consistently() {
         scope_id: "host:alpha".to_string(),
         actions: vec![
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "alpha.container".to_string(),
                 classification: DeterministicActionClass::Create,
                 reason: "missing from actual state".to_string(),
@@ -1035,6 +1056,7 @@ fn apply_summary_pluralizes_create_counts_consistently() {
                 semantic_diff: Default::default(),
             },
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "beta.container".to_string(),
                 classification: DeterministicActionClass::Create,
                 reason: "missing from actual state".to_string(),
@@ -1093,6 +1115,7 @@ fn apply_output_humane_and_json_preserve_same_semantics() {
         scope_id: "host:alpha".to_string(),
         actions: vec![
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "alpha.container".to_string(),
                 classification: DeterministicActionClass::Create,
                 reason: "missing from actual state".to_string(),
@@ -1100,6 +1123,7 @@ fn apply_output_humane_and_json_preserve_same_semantics() {
                 semantic_diff: Default::default(),
             },
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "beta.container".to_string(),
                 classification: DeterministicActionClass::NoOp,
                 reason: "no change".to_string(),
@@ -1186,4 +1210,286 @@ fn apply_output_humane_and_json_preserve_same_semantics() {
         failed_events[0]["object"]["display_id"].as_str(),
         Some("container/beta.container")
     );
+}
+
+// ── Template instance actions (operator-output/Apply attributes instance actions) ──
+
+const TEMPLATE_FILE: &str = "site-build@.container";
+const INSTANCE_UNIT: &str = "site-build@main.service";
+
+/// systemctl stub that reports `site-build@main.service` as a running
+/// instance, logs every call and fails `restart --no-block site-build@main.service`
+/// when `fail_restart` is set.
+fn write_template_systemctl_stub(dir: &Path, log_path: &Path, fail_restart: bool) {
+    let fail = if fail_restart {
+        "  restart)\n    if [ \"$3\" = \"site-build@main.service\" ]; then\n      echo \"Job for site-build@main.service failed.\" >&2\n      exit 1\n    fi\n    ;;\n"
+    } else {
+        ""
+    };
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> \"{log}\"\ncase \"$1\" in\n  is-system-running)\n    echo running\n    ;;\n  show)\n    if [ \"$2\" = \"--property=Id,FragmentPath\" ]; then\n      echo Id=site-build@main.service\n      echo FragmentPath=/run/systemd/generator/site-build@.service\n      exit 0\n    fi\n    echo ActiveState=active\n    echo UnitFileState=enabled\n    ;;\n  list-units)\n    echo \"site-build@main.service loaded activating start start site-build@main\"\n    ;;\n{fail}esac\nexit 0\n",
+        log = log_path.display()
+    );
+    let bin_path = dir.join("systemctl");
+    fs::write(&bin_path, script).expect("write systemctl stub");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(&bin_path).expect("metadata").permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&bin_path, perms).expect("chmod");
+    }
+}
+
+fn template_desired(contents: &str) -> core_ops::core::types::DesiredState {
+    use core_ops::core::types::{
+        Boundaries, BoundaryScope, DesiredState, EnabledState, Invariant, QuadletType,
+        RestartPolicy, Workload,
+    };
+    DesiredState {
+        repository_ref: "repo".to_string(),
+        revision_id: "rev".to_string(),
+        requested_repository: None,
+        requested_ref: None,
+        workloads: vec![Workload {
+            name: "site-build@".to_string(),
+            quadlet_type: QuadletType::Container,
+            quadlet_contents: contents.to_string(),
+            systemd_unit_name: TEMPLATE_FILE.to_string(),
+            enabled_state: EnabledState::Enabled,
+            restart_policy: RestartPolicy::Always,
+        }],
+        mount_declarations: Vec::new(),
+        mount_dependencies: Vec::new(),
+        managed_config_paths: Vec::new(),
+        managed_config_roots: Vec::new(),
+        invariants: vec![Invariant::BoundariesDeclared, Invariant::DeterministicPlan],
+        boundaries: Boundaries {
+            scopes: vec![BoundaryScope::QuadletSystemd],
+        },
+    }
+}
+
+fn instance_restart() -> core_ops::core::types::PlanAction {
+    core_ops::core::types::PlanAction {
+        action_type: core_ops::core::types::PlanActionType::RestartUnit,
+        target: INSTANCE_UNIT.to_string(),
+        preconditions: vec![format!("template instance of {TEMPLATE_FILE}")],
+        postconditions: Vec::new(),
+    }
+}
+
+fn plan_of(actions: Vec<core_ops::core::types::PlanAction>) -> core_ops::core::types::ReconciliationPlan {
+    core_ops::core::types::ReconciliationPlan {
+        plan_id: "plan:test".to_string(),
+        desired_revision_id: "rev".to_string(),
+        observed_revision_id: None,
+        actions,
+        safety_checks: Vec::new(),
+        expected_outcomes: Vec::new(),
+    }
+}
+
+fn template_entry_plan(classification: DeterministicActionClass) -> DeterministicReconciliationPlan {
+    DeterministicReconciliationPlan {
+        desired_revision_id: Some("rev".to_string()),
+        baseline_revision_id: None,
+        requested_repository: None,
+        requested_ref: None,
+        last_applied_requested_repository: None,
+        last_applied_requested_ref: None,
+        scope_id: "host:alpha".to_string(),
+        actions: vec![DeterministicPlannedAction {
+            object_id: TEMPLATE_FILE.to_string(),
+            classification,
+            reason: "test".to_string(),
+            dependency_context: Vec::new(),
+            semantic_diff: Default::default(),
+            template_instances: Vec::new(),
+        }],
+        drift_records: Vec::new(),
+        graph: SemanticDependencyGraph {
+            nodes: vec![SemanticDependencyNode {
+                object_id: TEMPLATE_FILE.to_string(),
+                object_kind: ManagedObjectKind::QuadletResource,
+                ordering_key: TEMPLATE_FILE.to_string(),
+            }],
+            edges: Vec::new(),
+        },
+    }
+}
+
+struct StubbedSystemctl {
+    _guard: PathGuard,
+    log_path: PathBuf,
+    quadlets: PathBuf,
+}
+
+/// Caller must hold `path_lock()`.
+fn stub_systemctl(prefix: &str, fail_restart: bool) -> StubbedSystemctl {
+    let dir = temp_dir(prefix);
+    fs::create_dir_all(&dir).expect("stub dir");
+    let log_path = dir.join("systemctl.log");
+    write_template_systemctl_stub(&dir, &log_path, fail_restart);
+    let old_path = std::env::var("PATH").unwrap_or_default();
+    std::env::set_var("PATH", format!("{}:{}", dir.display(), old_path));
+    let quadlets = dir.join("quadlets");
+    fs::create_dir_all(&quadlets).expect("quadlets");
+    StubbedSystemctl {
+        _guard: PathGuard { previous: old_path },
+        log_path,
+        quadlets,
+    }
+}
+
+#[test]
+fn instance_restart_completes_the_template_entry_after_the_restart() {
+    use core_ops::core::types::{PlanAction, PlanActionType};
+    use core_ops::io::apply::{apply_plan_with_desired_and_events, ApplyObjectEvent};
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let stub = stub_systemctl("core_ops_template_restart_events", false);
+    let desired = template_desired("[Container]\nImage=b\n");
+    let step = |action_type| PlanAction {
+        action_type,
+        target: TEMPLATE_FILE.to_string(),
+        preconditions: Vec::new(),
+        postconditions: Vec::new(),
+    };
+    let plan = plan_of(vec![
+        step(PlanActionType::WriteQuadlet),
+        step(PlanActionType::ReloadSystemd),
+        instance_restart(),
+    ]);
+
+    let mut events = Vec::new();
+    apply_plan_with_desired_and_events(&plan, &desired, &stub.quadlets, true, |event| {
+        if matches!(event, ApplyObjectEvent::Completed { .. }) {
+            let log = fs::read_to_string(&stub.log_path).unwrap_or_default();
+            assert!(log.contains("restart --no-block site-build@main.service"), "{log}");
+        }
+        events.push(event);
+    })
+    .expect("apply");
+    assert_eq!(
+        events,
+        vec![
+            ApplyObjectEvent::Started {
+                target: TEMPLATE_FILE.to_string()
+            },
+            ApplyObjectEvent::Completed {
+                target: TEMPLATE_FILE.to_string()
+            },
+        ]
+    );
+}
+
+#[test]
+fn apply_with_restart_instances_reports_one_template_update() {
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let _host_guard = HostGuard::capture();
+    std::env::set_var(HOST_OVERRIDE_ENV, "example-host");
+    let stub = stub_systemctl("core_ops_template_restart_apply", false);
+
+    let repo = temp_dir("core_ops_repo_template_restart");
+    let svc = repo.join("services/build/quadlet");
+    fs::create_dir_all(&svc).expect("service dir");
+    fs::write(svc.join(TEMPLATE_FILE), "[Container]\nImage=b\n").expect("template");
+    fs::create_dir_all(repo.join("hosts/example-host")).expect("hosts");
+    fs::write(
+        repo.join("hosts/example-host/host.yaml"),
+        "host: example-host\nservices:\n  - build\n",
+    )
+    .expect("host.yaml");
+    let rev = crate::integration::source_repo_support::git_init_commit(&repo);
+    fs::write(stub.quadlets.join(TEMPLATE_FILE), "[Container]\nImage=a\n").expect("old template");
+
+    let mut transcript = String::new();
+    let output = apply_with_report_streaming(
+        &core_ops::cli::apply::ApplyTarget::initd(repo.to_str().unwrap(), &rev, None),
+        &stub.quadlets,
+        true,
+        true,
+        ApplyHumanMode::Default,
+        |chunk| transcript.push_str(chunk),
+    )
+    .expect("apply");
+    let transcript = strip_ansi(&transcript);
+
+    let log = fs::read_to_string(&stub.log_path).unwrap_or_default();
+    assert!(log.contains("restart --no-block site-build@main.service"), "{log}");
+    assert!(!log.contains("site-build@.service"), "{log}");
+    let updating = transcript.find("updating...").unwrap_or_else(|| panic!("{transcript}"));
+    let updated = transcript.rfind("updated").unwrap_or_else(|| panic!("{transcript}"));
+    assert!(updating < updated, "{transcript}");
+    assert!(transcript.contains("container/site-build@.container"), "{transcript}");
+    assert!(!transcript.contains("container/site-build@main"), "{transcript}");
+    assert_eq!(output.result.run.summary, "converged");
+
+    let machine: Value = serde_json::from_str(&output.machine_report).expect("json");
+    assert_eq!(machine["summary"]["changed_count"], 1, "{machine}");
+    let events = machine["events"].as_array().expect("events");
+    assert!(
+        events
+            .iter()
+            .all(|event| event["object"]["name"] == TEMPLATE_FILE),
+        "{machine}"
+    );
+    let terminal: Vec<_> = events
+        .iter()
+        .filter(|event| event["event_kind"] == "object_terminal")
+        .collect();
+    assert_eq!(terminal.len(), 1, "{machine}");
+    assert_eq!(terminal[0]["state"], "updated", "{machine}");
+}
+
+#[test]
+fn failed_instance_restart_is_reported_on_the_template_entry() {
+    use core_ops::core::types::{PlanAction, PlanActionType};
+    use core_ops::io::apply::{apply_plan_with_desired_and_events, ApplyObjectEvent};
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let stub = stub_systemctl("core_ops_template_restart_failure", true);
+    let desired = template_desired("[Container]\nImage=b\n");
+    let step = |action_type| PlanAction {
+        action_type,
+        target: TEMPLATE_FILE.to_string(),
+        preconditions: Vec::new(),
+        postconditions: Vec::new(),
+    };
+
+    // A changed template, and a config-driven restart on an unchanged one.
+    let cases = [
+        (
+            DeterministicActionClass::Update,
+            vec![
+                step(PlanActionType::WriteQuadlet),
+                step(PlanActionType::ReloadSystemd),
+                instance_restart(),
+            ],
+        ),
+        (DeterministicActionClass::NoOp, vec![instance_restart()]),
+    ];
+    for (classification, actions) in cases {
+        let mut renderer = ApplyProgressRenderer::new(
+            &template_entry_plan(classification.clone()),
+            ApplyHumanMode::Default,
+            ApplyRunDisplayState::Managed,
+        );
+        let mut failure = None;
+        let result = apply_plan_with_desired_and_events(
+            &plan_of(actions),
+            &desired,
+            &stub.quadlets,
+            true,
+            |event| {
+                if let ApplyObjectEvent::Failed { target, error } = event {
+                    failure = renderer.render_failed(&target, &error);
+                }
+            },
+        );
+        assert!(result.is_err(), "{classification:?}: apply must fail");
+        let block = strip_ansi(&failure.unwrap_or_else(|| panic!("{classification:?}: no block")));
+        assert!(block.contains("container/site-build@.container"), "{block}");
+        assert!(block.contains("failed"), "{block}");
+        assert!(block.contains("(instance site-build@main.service)"), "{block}");
+    }
 }

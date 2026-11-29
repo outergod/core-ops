@@ -86,6 +86,7 @@ fn plan_does_not_apply_changes() {
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| load_desired_state(repo.to_str().unwrap(), &rev).map_err(map_io_error),
         read_observed: &|desired| {
             read_observed_state(&host_quadlets, Some(desired), Some("obs".to_string()))
@@ -117,6 +118,7 @@ fn cli_plan_summary_uses_deterministic_reconciliation_view() {
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| load_desired_state(repo.to_str().unwrap(), &rev).map_err(map_io_error),
         read_observed: &|desired| {
             read_observed_state(&host_quadlets, Some(desired), Some("obs".to_string()))
@@ -158,6 +160,7 @@ fn cli_plan_distinguishes_first_run_and_recovery_headers() {
     let first_run_quadlets = temp_dir("core_ops_host_plan_first_run");
     fs::create_dir_all(&first_run_quadlets).expect("create host quadlets");
     let first_deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| load_desired_state(repo.to_str().unwrap(), &rev).map_err(map_io_error),
         read_observed: &|desired| {
             read_observed_state(&first_run_quadlets, Some(desired), Some("obs".to_string()))
@@ -181,6 +184,7 @@ fn cli_plan_distinguishes_first_run_and_recovery_headers() {
     )
     .expect("write residual quadlet");
     let recovery_deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| load_desired_state(repo.to_str().unwrap(), &rev).map_err(map_io_error),
         read_observed: &|desired| {
             read_observed_state(&recovery_quadlets, Some(desired), Some("obs".to_string()))
@@ -209,6 +213,7 @@ fn cli_plan_exposes_machine_readable_plan_output() {
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| load_desired_state(repo.to_str().unwrap(), &rev).map_err(map_io_error),
         read_observed: &|desired| {
             read_observed_state(&host_quadlets, Some(desired), Some("obs".to_string()))
@@ -286,6 +291,7 @@ fn cli_plan_uses_host_override_for_scope_when_observed_host_info_is_absent() {
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| load_desired_state(repo.to_str().unwrap(), &rev).map_err(map_io_error),
         read_observed: &|desired| {
             read_observed_state(&host_quadlets, Some(desired), Some("obs".to_string()))
@@ -327,6 +333,7 @@ fn cli_plan_header_uses_persisted_last_applied_revision_when_available() {
     std::env::set_var(STATE_FILE_ENV, &state_file);
 
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| load_desired_state(repo.to_str().unwrap(), &rev).map_err(map_io_error),
         read_observed: &|desired| {
             read_observed_state(&host_quadlets, Some(desired), Some("obs".to_string()))
@@ -366,6 +373,7 @@ fn cli_plan_fails_when_persisted_state_is_unreadable() {
     std::env::set_var(STATE_FILE_ENV, &state_dir);
 
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| load_desired_state(repo.to_str().unwrap(), &rev).map_err(map_io_error),
         read_observed: &|desired| {
             read_observed_state(&host_quadlets, Some(desired), Some("obs".to_string()))
@@ -719,6 +727,7 @@ fn cli_plan_uses_retained_snapshot_baseline_for_expected_deletions() {
         observed_revision_id: Some("obs".to_string()),
         units: Vec::new(),
         workloads: vec![observed_workload.clone()],
+        template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: Some(core_ops::core::types::HostInfo {
             hostname: "alpha".to_string(),
@@ -755,6 +764,7 @@ fn cli_plan_uses_retained_snapshot_baseline_for_expected_deletions() {
     )
     .expect("write deterministic state");
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| {
             Ok(core_ops::core::types::DesiredState {
                 repository_ref: "repo".to_string(),
@@ -818,6 +828,7 @@ fn config_observed_state(workloads: Vec<Workload>) -> core_ops::core::types::Obs
         observed_revision_id: Some("obs".to_string()),
         units: Vec::new(),
         workloads,
+        template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
     }
@@ -831,6 +842,7 @@ fn config_observed_state_with_units(
         observed_revision_id: Some("obs".to_string()),
         units,
         workloads,
+        template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
     }
@@ -1050,6 +1062,7 @@ fn config_file_change_report_shows_restarted_when_restart_executed() {
         last_applied_requested_ref: None,
         scope_id: "host:test".to_string(),
         actions: vec![DeterministicPlannedAction {
+            template_instances: Vec::new(),
             object_id: "app.container".to_string(),
             classification: DeterministicActionClass::Restart,
             reason: "config file changed".to_string(),
@@ -1112,6 +1125,7 @@ fn config_file_change_report_shows_failed_when_restart_fails() {
         last_applied_requested_ref: None,
         scope_id: "host:test".to_string(),
         actions: vec![DeterministicPlannedAction {
+            template_instances: Vec::new(),
             object_id: "app.container".to_string(),
             classification: DeterministicActionClass::Restart,
             reason: "config file changed".to_string(),
@@ -1454,6 +1468,7 @@ fn plan_in_detached_state_prepends_detached_header() {
     std::env::set_var(STATE_FILE_ENV, &state_file);
 
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| load_desired_state(repo.to_str().unwrap(), &rev).map_err(map_io_error),
         read_observed: &|desired| {
             read_observed_state(&host_quadlets, Some(desired), Some("obs".to_string()))
@@ -1488,4 +1503,160 @@ fn plan_in_detached_state_prepends_detached_header() {
     let _ = fs::remove_dir_all(state_dir);
     let _ = fs::remove_dir_all(host_quadlets);
     let _ = fs::remove_dir_all(repo);
+}
+
+// ── Template instances in plan output (operator-output/Plan entry instances) ──
+
+const TEMPLATE_FILE: &str = "site-build@.container";
+const TEMPLATE_ENV: &str = "/etc/site-build/env";
+
+fn template_workload(contents: &str) -> Workload {
+    Workload {
+        name: "site-build@".to_string(),
+        quadlet_type: QuadletType::Container,
+        quadlet_contents: contents.to_string(),
+        systemd_unit_name: TEMPLATE_FILE.to_string(),
+        enabled_state: EnabledState::Enabled,
+        restart_policy: RestartPolicy::Always,
+    }
+}
+
+/// Runs stateless `plan` against in-memory desired and observed state where
+/// `site-build@main.service` is a running instance of the observed template.
+fn plan_with_running_instance(
+    desired: Vec<Workload>,
+    observed: Vec<Workload>,
+    restart_template_instances: bool,
+) -> (serde_json::Value, String) {
+    let config_paths = desired
+        .iter()
+        .filter(|w| w.quadlet_type == QuadletType::ConfigFile)
+        .map(|w| w.systemd_unit_name.clone())
+        .collect();
+    let desired_state = config_desired_state(desired, config_paths);
+    let mut observed_state = config_observed_state(observed);
+    observed_state.template_instances.insert(
+        TEMPLATE_FILE.to_string(),
+        vec!["site-build@main.service".to_string()],
+    );
+    let deps = ReconcileDependencies {
+        load_desired: &|| Ok(desired_state.clone()),
+        read_observed: &|_| Ok(observed_state.clone()),
+        apply_plan: &|_, _| Ok(()),
+        restart_template_instances,
+    };
+    let output = plan_cmd::plan_stateless(&deps, false).expect("plan");
+    let machine = serde_json::from_str(&output.machine).expect("plan json");
+    (machine, strip_ansi(&output.summary))
+}
+
+fn entry_for<'a>(machine: &'a serde_json::Value, object: &str) -> &'a serde_json::Value {
+    machine["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find(|entry| entry["object"]["name"] == object)
+        .unwrap_or_else(|| panic!("no entry for {object}: {machine}"))
+}
+
+#[test]
+fn plan_lists_running_instances_of_a_changed_template() {
+    let (machine, summary) = plan_with_running_instance(
+        vec![template_workload("[Container]\nImage=b\n")],
+        vec![template_workload("[Container]\nImage=a\n")],
+        false,
+    );
+    let entry = entry_for(&machine, TEMPLATE_FILE);
+    assert_eq!(entry["action"], "update");
+    assert_eq!(
+        entry["instances"],
+        serde_json::json!([{"unit": "site-build@main.service", "disposition": "keeps_old_definition"}])
+    );
+    assert_eq!(machine["summary"]["changed_count"], 1);
+    assert_eq!(machine["summary"]["total_count"], 1);
+    assert!(!machine["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["object"]["name"] == "site-build@main.service"));
+
+    let line = "instance site-build@main.service keeps the old definition until its next start";
+    let entry_at = summary.find("container/site-build@.container").expect("entry line");
+    let line_at = summary.find(line).unwrap_or_else(|| panic!("{summary}"));
+    let diff_at = summary.find("Δ content").unwrap_or_else(|| panic!("{summary}"));
+    assert!(entry_at < line_at && line_at < diff_at, "{summary}");
+}
+
+#[test]
+fn plan_previews_instance_restarts_with_the_flag() {
+    let (machine, summary) = plan_with_running_instance(
+        vec![template_workload("[Container]\nImage=b\n")],
+        vec![template_workload("[Container]\nImage=a\n")],
+        true,
+    );
+    assert_eq!(
+        entry_for(&machine, TEMPLATE_FILE)["instances"][0]["disposition"],
+        "restart"
+    );
+    assert!(summary.contains("instance site-build@main.service will be restarted"));
+}
+
+#[test]
+fn plan_lists_instances_stopped_by_template_removal() {
+    let (machine, summary) = plan_with_running_instance(
+        Vec::new(),
+        vec![template_workload("[Container]\n")],
+        false,
+    );
+    let entry = entry_for(&machine, TEMPLATE_FILE);
+    assert_eq!(entry["action"], "delete");
+    assert_eq!(entry["instances"][0]["disposition"], "stop");
+    assert!(summary.contains("instance site-build@main.service will be stopped"));
+}
+
+#[test]
+fn plan_lists_instances_of_an_unchanged_template_after_a_config_change() {
+    let contents = format!("[Container]\nImage=a\nEnvironmentFile={TEMPLATE_ENV}\n");
+    let (machine, summary) = plan_with_running_instance(
+        vec![
+            template_workload(&contents),
+            config_file_workload(TEMPLATE_ENV, "B=2\n"),
+        ],
+        vec![
+            template_workload(&contents),
+            config_file_workload(TEMPLATE_ENV, "B=1\n"),
+        ],
+        false,
+    );
+    let entry = entry_for(&machine, TEMPLATE_FILE);
+    assert_eq!(entry["action"], "no_op");
+    assert_eq!(
+        entry["instances"],
+        serde_json::json!([{"unit": "site-build@main.service", "disposition": "keeps_old_definition"}])
+    );
+    assert_eq!(machine["summary"]["changed_count"], 1);
+    assert_eq!(machine["summary"]["unchanged_count"], 1);
+    let unchanged_at = summary.find("Unchanged").expect("unchanged group");
+    let line_at = summary
+        .find("instance site-build@main.service keeps the old definition until its next start")
+        .unwrap_or_else(|| panic!("{summary}"));
+    assert!(unchanged_at < line_at, "{summary}");
+}
+
+#[test]
+fn plan_omits_instances_without_running_instances() {
+    let desired_state = config_desired_state(vec![template_workload("[Container]\nImage=b\n")], Vec::new());
+    let observed_state = config_observed_state(vec![template_workload("[Container]\nImage=a\n")]);
+    let deps = ReconcileDependencies {
+        load_desired: &|| Ok(desired_state.clone()),
+        read_observed: &|_| Ok(observed_state.clone()),
+        apply_plan: &|_, _| Ok(()),
+        restart_template_instances: true,
+    };
+    let output = plan_cmd::plan_stateless(&deps, false).expect("plan");
+    let machine: serde_json::Value = serde_json::from_str(&output.machine).expect("json");
+    let entry = entry_for(&machine, TEMPLATE_FILE);
+    assert_eq!(entry["action"], "update");
+    assert!(entry.get("instances").is_none(), "{entry}");
+    assert!(!strip_ansi(&output.summary).contains("instance "));
 }

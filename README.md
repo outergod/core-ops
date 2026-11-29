@@ -138,6 +138,45 @@ copying an example to your own setup directory, run
 
 ---
 
+## Template Units
+
+A unit file whose stem ends in `@` is a template: `site-build@.container`,
+`cache@.volume`, `lan@.network`, or native `.socket`, `.timer`, `.path` and
+`.target` templates. Template `.pod`, `.mount` and `.automount` files are
+rejected, and so are `.volume`, `.network` and `.pod` instance files such as
+`cache@main.volume`. A `.container` instance file such as
+`site-build@main.container` is an ordinary container.
+
+CoreOps writes a template and reloads systemd, but never starts, stops,
+queries or verifies the template unit itself. Something else starts its
+instances (`site-build@main.service`), for example a timer or another unit.
+
+* `plan` lists each running instance under its template.
+* When a template, or a config file it references, changes, running instances
+  keep the old definition until their next start.
+  `apply --restart-instances` restarts them after the reload, and
+  `plan --restart-instances` previews it. `agent` accepts the same flag or
+  `CORE_OPS_RESTART_INSTANCES=1`, for example from a drop-in on
+  `core-ops.service`.
+* When a template is removed, its running instances are stopped first.
+
+Quadlet names volume and network templates `<name>-volume@.service` and
+`<name>-network@.service`. A container cannot reference them by file name, so
+wire them by hand:
+
+```ini
+[Unit]
+Requires=cache-volume@%i.service
+After=cache-volume@%i.service
+
+[Container]
+Volume=systemd-cache-%i:/cache
+```
+
+Volume template instances are never stopped or restarted, like volumes.
+
+---
+
 ## Installation (Current Phase)
 
 CoreOps is currently distributed as direct binaries for `x86_64` (`amd64`)

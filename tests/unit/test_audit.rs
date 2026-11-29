@@ -37,6 +37,7 @@ fn observed_state() -> ObservedState {
         observed_revision_id: None,
         units: Vec::new(),
         workloads: Vec::new(),
+        template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
     }

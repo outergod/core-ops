@@ -88,7 +88,7 @@ fn allowlisted_paths_are_shipped_inputs() {
         "systemd/core-ops.service",
         "README.md",
         "LICENSE",
-        "specs/016-source-repository-layout/skill/SKILL.md",
+        "skill/core-ops-source-repo/SKILL.md",
     ] {
         assert!(is_shipped_input(path), "{path} must be a shipped input");
     }
@@ -103,7 +103,7 @@ fn planning_and_tooling_paths_are_not_shipped_inputs() {
         ".claude/settings.json",
         "docs/development.md",
         "specs/011-semver-changelog-governance/spec.md",
-        "specs/016-source-repository-layout/skill/README.md",
+        "skill/core-ops-source-repo/README.md",
         "tests/integration/test_plan.rs",
         ".github/workflows/ci.yml",
         "CHANGELOG.md",

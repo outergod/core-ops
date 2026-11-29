@@ -50,14 +50,24 @@ fn managed_mount_removal_fails_when_target_is_still_busy() {
         revision_id: "rev".to_string(),
         requested_repository: None,
         requested_ref: None,
-        workloads: vec![Workload {
-            name: "immich".to_string(),
-            quadlet_type: QuadletType::Container,
-            quadlet_contents: "[Container]\nImage=immich\n".to_string(),
-            systemd_unit_name: "immich.container".to_string(),
-            enabled_state: EnabledState::Enabled,
-            restart_policy: RestartPolicy::Always,
-        }],
+        workloads: vec![
+            Workload {
+                name: "immich".to_string(),
+                quadlet_type: QuadletType::Container,
+                quadlet_contents: "[Container]\nImage=immich\n".to_string(),
+                systemd_unit_name: "immich.container".to_string(),
+                enabled_state: EnabledState::Enabled,
+                restart_policy: RestartPolicy::Always,
+            },
+            Workload {
+                name: "site-build@".to_string(),
+                quadlet_type: QuadletType::Container,
+                quadlet_contents: "[Container]\nImage=alpine\n".to_string(),
+                systemd_unit_name: "site-build@.container".to_string(),
+                enabled_state: EnabledState::Enabled,
+                restart_policy: RestartPolicy::Always,
+            },
+        ],
         mount_declarations: Vec::new(),
         mount_dependencies: Vec::new(),
         managed_config_paths: Vec::new(),
@@ -88,6 +98,7 @@ fn managed_mount_removal_fails_when_target_is_still_busy() {
     assert!(err.to_string().contains("busy mount removal"));
     let log_contents = fs::read_to_string(&log_path).expect("read log");
     assert!(log_contents.contains("stop immich.service"));
+    assert!(!log_contents.contains("site-build@"), "{log_contents}");
 }
 
 fn write_systemctl_stub(dir: &std::path::Path, log_path: &std::path::Path) {

@@ -107,6 +107,7 @@ fn agent_detached_state_returns_detached_exit_with_revision() {
     write_persisted_state(&path, &state).expect("write detached state");
 
     let config = AgentConfig {
+        restart_template_instances: false,
         quadlet_dir: PathBuf::from("/etc/containers/systemd"),
         audit_dir: None,
         state_file: Some(path.clone()),
@@ -133,6 +134,7 @@ fn agent_detached_state_does_not_modify_reconciliation() {
     write_persisted_state(&path, &state).expect("write detached state");
 
     let config = AgentConfig {
+        restart_template_instances: false,
         quadlet_dir: PathBuf::from("/etc/containers/systemd"),
         audit_dir: None,
         state_file: Some(path.clone()),

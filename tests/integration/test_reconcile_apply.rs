@@ -148,6 +148,7 @@ fn reconcile_apply_converges_to_desired_state() {
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| load_desired_state(repo.to_str().unwrap(), &rev).map_err(map_io_error),
         read_observed: &|desired| {
             read_observed_state(&host_quadlets, Some(desired), Some("obs".to_string()))
@@ -195,6 +196,7 @@ fn reconcile_apply_starts_inactive_unit_when_runtime_recovery_is_required() {
     .expect("write converged quadlet");
 
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| load_desired_state(repo.to_str().unwrap(), &rev).map_err(map_io_error),
         read_observed: &|desired| {
             read_observed_state(&host_quadlets, Some(desired), Some("obs".to_string()))
@@ -297,6 +299,7 @@ fn apply_output_reports_failed_blocked_and_skipped_objects() {
         scope_id: "host:alpha".to_string(),
         actions: vec![
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "alpha.service".to_string(),
                 classification: DeterministicActionClass::Update,
                 reason: "actual state diverged from desired snapshot".to_string(),
@@ -310,6 +313,7 @@ fn apply_output_reports_failed_blocked_and_skipped_objects() {
                 .collect(),
             },
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "beta.service".to_string(),
                 classification: DeterministicActionClass::Blocked,
                 reason: "blocked prerequisite".to_string(),
@@ -317,6 +321,7 @@ fn apply_output_reports_failed_blocked_and_skipped_objects() {
                 semantic_diff: Default::default(),
             },
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "delta.service".to_string(),
                 classification: DeterministicActionClass::NoOp,
                 reason: "no change".to_string(),

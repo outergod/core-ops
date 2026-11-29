@@ -15,6 +15,27 @@ pub struct AgentConfig {
     pub state_file: Option<PathBuf>,
     pub reload_systemd: bool,
     pub lock_path: Option<PathBuf>,
+    /// Restart running instances of changed templates (host-agent/Agent
+    /// template instance restart opt-in).
+    pub restart_template_instances: bool,
+}
+
+pub const RESTART_INSTANCES_ENV: &str = "CORE_OPS_RESTART_INSTANCES";
+
+/// `--restart-instances` wins; otherwise `CORE_OPS_RESTART_INSTANCES` is
+/// `1`/`true` (on) or unset, empty, `0`/`false` (off). Anything else fails.
+pub fn resolve_restart_instances(flag: bool, env_value: Option<&str>) -> Result<bool, CoreError> {
+    if flag {
+        return Ok(true);
+    }
+    match env_value {
+        None | Some("" | "0" | "false") => Ok(false),
+        Some("1" | "true") => Ok(true),
+        Some(other) => Err(CoreError::new(
+            FailureClass::Validation,
+            format!("invalid {RESTART_INSTANCES_ENV} value: {other}"),
+        )),
+    }
 }
 
 #[derive(Debug)]
@@ -71,6 +92,7 @@ pub fn run_agent(config: &AgentConfig) -> Result<AgentExitReason, CoreError> {
         &apply_cmd::ApplyTarget::initd(&repo, &rev, Some(state_path.clone())),
         &config.quadlet_dir,
         config.reload_systemd,
+        config.restart_template_instances,
     );
 
     let release_result = lock

@@ -5,7 +5,8 @@ use crate::core::types::{
     DesiredState, MountDeclaration, PlanAction, PlanActionType, QuadletType, ReconciliationPlan,
     Workload,
 };
-use crate::core::unit::systemd_unit_for_quadlet_file;
+use crate::core::planner::TEMPLATE_INSTANCE_PRECONDITION;
+use crate::core::unit::{is_template_unit_file, systemd_unit_for_quadlet_file};
 use crate::io::systemd::systemd_unit_dir;
 
 #[derive(Debug)]
@@ -109,7 +110,7 @@ where
 
     prepare_target_paths(&desired.mount_declarations)?;
 
-    let mut deferred_units: Vec<(PlanActionType, String)> = Vec::new();
+    let mut deferred_units: Vec<&PlanAction> = Vec::new();
     let mut remaining_steps = remaining_step_counts(plan);
     let mut started_targets = std::collections::HashSet::new();
 
@@ -229,29 +230,22 @@ where
             PlanActionType::DisableUnit => {
                 // Quadlet-generated units rely on [Install] processing; no disable call is needed.
             }
-            PlanActionType::StartUnit => {
-                deferred_units.push((PlanActionType::StartUnit, action.target.clone()));
-            }
-            PlanActionType::RestartUnit => {
-                deferred_units.push((PlanActionType::RestartUnit, action.target.clone()));
+            PlanActionType::StartUnit | PlanActionType::RestartUnit => {
+                deferred_units.push(action);
             }
             PlanActionType::StopUnit => {
-                emit_started(
-                    &action.target,
-                    &mut started_targets,
-                    &remaining_steps,
-                    &mut emit,
-                );
+                let event_target = event_target(action);
+                emit_started(event_target, &mut started_targets, &remaining_steps, &mut emit);
                 let unit =
                     unit_name_for_start_stop(&desired.workloads, quadlet_dir, &action.target)?;
                 if let Err(err) = run_systemctl_allow_not_loaded(&["stop", &unit]) {
                     emit(ApplyObjectEvent::Failed {
-                        target: action.target.clone(),
-                        error: err.to_string(),
+                        target: event_target.to_string(),
+                        error: failure_message(action, &err),
                     });
                     return Err(err);
                 }
-                emit_completed_if_done(&action.target, &mut remaining_steps, &mut emit);
+                emit_completed_if_done(event_target, &mut remaining_steps, &mut emit);
             }
             PlanActionType::ReloadSystemd => {
                 emit_started(
@@ -282,42 +276,48 @@ where
 
     let mut restarted = std::collections::HashSet::new();
     let mut started = std::collections::HashSet::new();
-    for (action_type, target) in deferred_units {
-        match action_type {
+    for action in deferred_units {
+        let target = &action.target;
+        let event_target = event_target(action);
+        match action.action_type {
             PlanActionType::RestartUnit => {
-                emit_started(&target, &mut started_targets, &remaining_steps, &mut emit);
-                let unit = unit_name_for_start_stop(&desired.workloads, quadlet_dir, &target)?;
-                if let Err(err) = run_systemctl(&["restart", &unit]) {
+                emit_started(event_target, &mut started_targets, &remaining_steps, &mut emit);
+                let unit = unit_name_for_start_stop(&desired.workloads, quadlet_dir, target)?;
+                // An instance restart is only queued: waiting would block for
+                // the whole run of a oneshot instance (unit-activation/Opt-in
+                // restart of template instances).
+                let args: &[&str] = if template_of_instance_action(action).is_some() {
+                    &["restart", "--no-block", &unit]
+                } else {
+                    &["restart", &unit]
+                };
+                if let Err(err) = run_systemctl(args) {
                     emit(ApplyObjectEvent::Failed {
-                        target: target.clone(),
-                        error: err.to_string(),
+                        target: event_target.to_string(),
+                        error: failure_message(action, &err),
                     });
                     return Err(err);
                 }
                 restarted.insert(target.clone());
                 started.insert(target.clone());
-                emit_completed_if_done(&target, &mut remaining_steps, &mut emit);
+                emit_completed_if_done(event_target, &mut remaining_steps, &mut emit);
             }
             PlanActionType::StartUnit => {
-                if restarted.contains(&target) {
-                    emit_completed_if_done(&target, &mut remaining_steps, &mut emit);
+                if restarted.contains(target) || started.contains(target) {
+                    emit_completed_if_done(event_target, &mut remaining_steps, &mut emit);
                     continue;
                 }
-                if started.contains(&target) {
-                    emit_completed_if_done(&target, &mut remaining_steps, &mut emit);
-                    continue;
-                }
-                emit_started(&target, &mut started_targets, &remaining_steps, &mut emit);
-                let unit = unit_name_for_start_stop(&desired.workloads, quadlet_dir, &target)?;
+                emit_started(event_target, &mut started_targets, &remaining_steps, &mut emit);
+                let unit = unit_name_for_start_stop(&desired.workloads, quadlet_dir, target)?;
                 if let Err(err) = run_systemctl(&["start", &unit]) {
                     emit(ApplyObjectEvent::Failed {
-                        target: target.clone(),
-                        error: err.to_string(),
+                        target: event_target.to_string(),
+                        error: failure_message(action, &err),
                     });
                     return Err(err);
                 }
                 started.insert(target.clone());
-                emit_completed_if_done(&target, &mut remaining_steps, &mut emit);
+                emit_completed_if_done(event_target, &mut remaining_steps, &mut emit);
             }
             _ => {}
         }
@@ -339,9 +339,30 @@ fn remaining_step_counts(plan: &ReconciliationPlan) -> std::collections::BTreeMa
         ) {
             continue;
         }
-        *counts.entry(action.target.clone()).or_insert(0) += 1;
+        *counts.entry(event_target(action).to_string()).or_insert(0) += 1;
     }
     counts
+}
+
+/// The plan entry an action reports to: a template instance action reports
+/// to its template (operator-output/Apply attributes instance actions to the
+/// template), every other action to its own target.
+fn event_target(action: &PlanAction) -> &str {
+    template_of_instance_action(action).unwrap_or(&action.target)
+}
+
+fn template_of_instance_action(action: &PlanAction) -> Option<&str> {
+    action
+        .preconditions
+        .iter()
+        .find_map(|condition| condition.strip_prefix(TEMPLATE_INSTANCE_PRECONDITION))
+}
+
+fn failure_message(action: &PlanAction, err: &ApplyError) -> String {
+    match template_of_instance_action(action) {
+        Some(_) => format!("{err} (instance {})", action.target),
+        None => err.to_string(),
+    }
 }
 
 fn emit_started<F>(
@@ -533,6 +554,11 @@ fn stop_managed_service_workloads(
     quadlet_dir: &Path,
 ) -> Result<(), ApplyError> {
     for workload in workloads {
+        // A template unit is never stopped (unit-activation/Templates are
+        // never activated); its instances are not managed objects.
+        if is_template_unit_file(&workload.systemd_unit_name) {
+            continue;
+        }
         if matches!(
             workload.quadlet_type,
             QuadletType::Container | QuadletType::Pod

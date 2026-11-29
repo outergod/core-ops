@@ -21,11 +21,13 @@ fn validation_failure_is_reported_as_validation_class() {
         observed_revision_id: None,
         units: Vec::new(),
         workloads: Vec::new(),
+        template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
     };
 
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| Ok(desired.clone()),
         read_observed: &|_desired| Ok(observed.clone()),
         apply_plan: &|_, _| Ok(()),

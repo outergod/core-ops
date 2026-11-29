@@ -49,6 +49,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
             let audit_dir = args.audit_dir;
             let json = args.json;
             let verbose = args.verbose;
+            let restart_template_instances = args.restart_instances;
             set_systemd_unit_dir(&args.systemd_unit_dir);
             set_host_override(&args.host);
 
@@ -77,6 +78,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                             .map_err(map_plan_error)
                     },
                     apply_plan: &|_, _| Ok(()),
+                    restart_template_instances,
                 };
                 let output = plan_cmd::plan_stateless(&deps, verbose)?;
                 audit_io::emit_journal_event(&output.audit_event).map_err(map_plan_error)?;
@@ -106,6 +108,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                         .map_err(map_plan_error)
                 },
                 apply_plan: &|_, _| Ok(()),
+                restart_template_instances,
             };
 
             let output = plan_cmd::plan(&deps, verbose)?;
@@ -133,6 +136,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
             let json = args.json;
             let verbose = args.verbose;
             let no_reload = args.no_reload;
+            let restart_template_instances = args.restart_instances;
             set_systemd_unit_dir(&args.systemd_unit_dir);
             set_host_override(&args.host);
 
@@ -178,6 +182,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                     target_revision_id,
                     &quadlet_dir,
                     !no_reload,
+                    restart_template_instances,
                     state_file.clone(),
                     rollback_plan_only,
                 )?
@@ -190,7 +195,12 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                 };
 
                 if json {
-                    apply_cmd::apply_with_report(&target, &quadlet_dir, !no_reload)?
+                    apply_cmd::apply_with_report(
+                        &target,
+                        &quadlet_dir,
+                        !no_reload,
+                        restart_template_instances,
+                    )?
                 } else {
                     let stdout = io::stdout();
                     let interactive = stdout.is_terminal();
@@ -207,6 +217,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                             &target,
                             &quadlet_dir,
                             !no_reload,
+                            restart_template_instances,
                             mode,
                             |event| {
                                 let _ = spinner.render(&mut handle, event);
@@ -220,6 +231,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                             &target,
                             &quadlet_dir,
                             !no_reload,
+                            restart_template_instances,
                             mode,
                             |chunk| {
                                 let _ = handle.write_all(chunk.as_bytes());
@@ -293,6 +305,12 @@ fn run(cli: Cli) -> Result<(), CoreError> {
             Ok(())
         }
         Commands::Agent(args) => {
+            let restart_template_instances = agent_cmd::resolve_restart_instances(
+                args.restart_instances,
+                std::env::var_os(agent_cmd::RESTART_INSTANCES_ENV)
+                    .map(|value| value.to_string_lossy().into_owned())
+                    .as_deref(),
+            )?;
             let quadlet_dir = args
                 .quadlet_dir
                 .or_else(|| std::env::var_os("CORE_OPS_QUADLET_DIR").map(PathBuf::from))
@@ -320,6 +338,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                 state_file,
                 reload_systemd: !args.no_reload,
                 lock_path,
+                restart_template_instances,
             };
 
             match agent_cmd::run_agent(&config)? {
@@ -374,6 +393,8 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                             .map_err(map_plan_error)
                     },
                     apply_plan: &|_, _| Ok(()),
+                    // Explain shows the default instance dispositions.
+                    restart_template_instances: false,
                 };
                 let output = explain_cmd::explain_stateless(&deps, &args.object)?;
                 if args.json {
@@ -395,6 +416,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                         .map_err(map_plan_error)
                 },
                 apply_plan: &|_, _| Ok(()),
+                restart_template_instances: false,
             };
             let output = explain_cmd::explain(&deps, &args.object)?;
             if args.json {

@@ -112,10 +112,12 @@ fn degraded_mount_failure_is_deterministic() {
             enabled_state: EnabledState::Enabled,
         }],
         workloads: desired.workloads.clone(),
+        template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
     };
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| Ok(desired.clone()),
         read_observed: &|_| Ok(observed.clone()),
         apply_plan: &|_, _| Ok(()),

@@ -14,11 +14,15 @@ Verification workflows SHALL be exposed only through the separate `core-ops-veri
 - **THEN** the scenario executes and a verification report is printed, without involving any `core-ops` subcommand
 
 ### Requirement: VM-backed execution by default
-`core-ops-verify run` SHALL execute scenarios against a disposable libvirt/QEMU guest booted from a copy-on-write overlay of the configured base image, with an Ignition config rendered from a Butane template by the `butane` tool. A hidden `--synthetic` flag SHALL switch to an internal non-VM boundary that simulates guest commands; it exists only for automated tests and is not shown in help.
+`core-ops-verify run` SHALL execute scenarios against a disposable libvirt/QEMU guest booted from a copy-on-write overlay of the configured base image, with an Ignition config rendered from a Butane template by the `butane` tool. The rendered config SHALL disable Zincati automatic updates. A hidden `--synthetic` flag SHALL switch to an internal non-VM boundary that simulates guest commands; it exists only for automated tests and is not shown in help.
 
 #### Scenario: Default run provisions a VM
 - **WHEN** `core-ops-verify run --scenario <file>` runs without `--synthetic`
 - **THEN** the harness creates an overlay volume, installs the domain with `virt-install`, and runs steps over SSH against that guest
+
+#### Scenario: Guest does not apply OS updates
+- **WHEN** a newer Fedora CoreOS release is available while a scenario runs
+- **THEN** the guest's Zincati does not stage or apply it, and the guest is not rebooted
 
 #### Scenario: Synthetic flag is hidden
 - **WHEN** an operator runs `core-ops-verify run --help`
@@ -584,3 +588,10 @@ Every run whose readiness acquisition completes SHALL write `readiness-evidence.
 #### Scenario: Rejections visible to operators
 - **WHEN** readiness is accepted after one stale and one malformed record
 - **THEN** `readiness-evidence.json` lists both rejections and the report shows `Readiness Rejections: 2`
+
+### Requirement: Guest command output does not stall steps
+The harness SHALL read a guest command's stdout and stderr while the command runs, so the amount of output does not delay the step's completion. A command that does not exit SHALL still be killed at its timeout.
+
+#### Scenario: Large output
+- **WHEN** a `guest_command` step prints 1 MiB and exits `0` within its timeout
+- **THEN** the step passes and its full stdout is recorded

@@ -89,6 +89,7 @@ fn agent_runs_once_with_service_config() {
         .expect("persist init state");
 
     let config = AgentConfig {
+        restart_template_instances: false,
         quadlet_dir,
         audit_dir: None,
         state_file: Some(state_file),
@@ -115,4 +116,61 @@ impl Drop for PathGuard {
     fn drop(&mut self) {
         std::env::set_var("PATH", &self.previous);
     }
+}
+
+// ---- host-agent/Agent template instance restart opt-in ----
+
+#[test]
+fn agent_instance_restarts_default_off_and_opt_in_from_environment() {
+    use core_ops::cli::agent::resolve_restart_instances;
+    for value in [None, Some(""), Some("0"), Some("false")] {
+        assert!(!resolve_restart_instances(false, value).expect("valid"), "{value:?}");
+    }
+    for value in [Some("1"), Some("true")] {
+        assert!(resolve_restart_instances(false, value).expect("valid"), "{value:?}");
+    }
+}
+
+#[test]
+fn agent_restart_instances_flag_takes_precedence() {
+    use core_ops::cli::agent::resolve_restart_instances;
+    assert!(resolve_restart_instances(true, None).expect("valid"));
+    assert!(resolve_restart_instances(true, Some("0")).expect("valid"));
+    assert!(resolve_restart_instances(true, Some("sometimes")).expect("flag wins"));
+}
+
+#[test]
+fn agent_rejects_invalid_restart_instances_value() {
+    use core_ops::cli::agent::resolve_restart_instances;
+    let err = resolve_restart_instances(false, Some("sometimes")).expect_err("invalid");
+    assert_eq!(
+        err.message,
+        "invalid CORE_OPS_RESTART_INSTANCES value: sometimes"
+    );
+}
+
+#[test]
+fn agent_exits_before_reading_state_on_invalid_restart_instances_value() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    // A corrupt state file would fail the run differently if it were read.
+    let state_file = temp.path().join("status.json");
+    fs::write(&state_file, "not json").expect("state");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_core-ops"))
+        .args(["agent", "--state-file"])
+        .arg(&state_file)
+        .arg("--lock-path")
+        .arg(temp.path().join("agent.lock"))
+        .env("CORE_OPS_RESTART_INSTANCES", "sometimes")
+        .output()
+        .expect("run agent");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr: String = String::from_utf8_lossy(&output.stderr)
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '│')
+        .collect();
+    assert!(
+        stderr.contains("invalidCORE_OPS_RESTART_INSTANCESvalue:sometimes"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("corrupt"), "{stderr}");
 }

@@ -100,6 +100,7 @@ fn reconcile_apply_completes_under_budget() {
     fs::create_dir_all(&host_quadlets).expect("host quadlets");
 
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| load_desired_state(repo.to_str().unwrap(), &rev).map_err(map_io_error),
         read_observed: &|desired| {
             read_observed_state(&host_quadlets, Some(desired), Some("obs".to_string()))

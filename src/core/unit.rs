@@ -3,7 +3,45 @@ use std::path::Path;
 
 use crate::core::types::{MountDeclaration, ServiceDependencyEdit};
 
+/// A unit file is a template when its name without the final extension ends
+/// in `@` (`site-build@.container`, `backup@.timer`, `site-build@.service`).
+/// Config payloads (`/…`) and socket drop-ins (`….socket.d/…`) never are.
+pub fn is_template_unit_file(name: &str) -> bool {
+    if name.contains('/') {
+        return false;
+    }
+    name.rsplit_once('.')
+        .is_some_and(|(stem, _)| stem.ends_with('@'))
+}
+
+/// The `systemctl list-units` pattern matching a template's instances, such as
+/// `site-build@*.service` for `site-build@.container`. `None` for non-templates.
+pub fn template_instance_pattern(name: &str) -> Option<String> {
+    let (prefix, suffix) = template_unit_parts(name)?;
+    Some(format!("{prefix}*{suffix}"))
+}
+
+/// Splits a template's runtime unit into the part up to and including `@` and
+/// the suffix after it: `cache@.volume` → (`cache-volume@`, `.service`).
+pub fn template_unit_parts(name: &str) -> Option<(String, String)> {
+    if !is_template_unit_file(name) {
+        return None;
+    }
+    let unit = systemd_unit_for_quadlet_file(name);
+    let at = unit.rfind('@')?;
+    Some((unit[..=at].to_string(), unit[at + 1..].to_string()))
+}
+
 pub fn systemd_unit_for_quadlet_file(unit_file: &str) -> String {
+    if is_template_unit_file(unit_file) {
+        // Quadlet and systemd put the kind suffix before the `@`:
+        // `cache@.volume` → `cache-volume@.service`.
+        let (stem, ext) = unit_file.rsplit_once('.').unwrap_or((unit_file, ""));
+        let base = stem.trim_end_matches('@');
+        let unit = systemd_unit_for_quadlet_file(&format!("{base}.{ext}"));
+        let dot = unit.rfind('.').unwrap_or(unit.len());
+        return format!("{}@{}", &unit[..dot], &unit[dot..]);
+    }
     let path = Path::new(unit_file);
     let stem = path
         .file_stem()
@@ -93,7 +131,69 @@ fn join_values(values: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::systemd_unit_for_quadlet_file;
+    use super::{is_template_unit_file, systemd_unit_for_quadlet_file, template_instance_pattern};
+
+    #[test]
+    fn template_files_are_recognized_by_a_trailing_at_in_the_stem() {
+        assert!(is_template_unit_file("site-build@.container"));
+        assert!(is_template_unit_file("cache@.volume"));
+        assert!(is_template_unit_file("backup@.timer"));
+        assert!(is_template_unit_file("site-build@.service"));
+        assert!(!is_template_unit_file("site-build@main.container"));
+        assert!(!is_template_unit_file("alpha.container"));
+        assert!(!is_template_unit_file("/etc/site-build@/env"));
+        assert!(!is_template_unit_file("/etc/x@.conf"));
+        assert!(!is_template_unit_file("x@.socket.d/10.conf"));
+    }
+
+    #[test]
+    fn template_runtime_units_put_the_kind_suffix_before_the_at() {
+        assert_eq!(
+            systemd_unit_for_quadlet_file("site-build@.container"),
+            "site-build@.service"
+        );
+        assert_eq!(
+            systemd_unit_for_quadlet_file("cache@.volume"),
+            "cache-volume@.service"
+        );
+        assert_eq!(
+            systemd_unit_for_quadlet_file("lan@.network"),
+            "lan-network@.service"
+        );
+        assert_eq!(systemd_unit_for_quadlet_file("backup@.timer"), "backup@.timer");
+        assert_eq!(
+            systemd_unit_for_quadlet_file("site-build@.service"),
+            "site-build@.service"
+        );
+        assert_eq!(
+            systemd_unit_for_quadlet_file("site-build@main.container"),
+            "site-build@main.service"
+        );
+    }
+
+    #[test]
+    fn template_instance_patterns_insert_a_glob_after_the_at() {
+        assert_eq!(
+            template_instance_pattern("site-build@.container").as_deref(),
+            Some("site-build@*.service")
+        );
+        assert_eq!(
+            template_instance_pattern("cache@.volume").as_deref(),
+            Some("cache-volume@*.service")
+        );
+        assert_eq!(
+            template_instance_pattern("lan@.network").as_deref(),
+            Some("lan-network@*.service")
+        );
+        assert_eq!(
+            template_instance_pattern("backup@.timer").as_deref(),
+            Some("backup@*.timer")
+        );
+        assert_eq!(template_instance_pattern("site-build@main.container"), None);
+        assert_eq!(template_instance_pattern("alpha.container"), None);
+        assert_eq!(template_instance_pattern("x@.socket.d/10.conf"), None);
+        assert_eq!(template_instance_pattern("/etc/x@.conf"), None);
+    }
 
     #[test]
     fn timer_target_and_path_units_keep_their_native_extension() {

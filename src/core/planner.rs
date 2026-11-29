@@ -8,19 +8,32 @@ use crate::core::types::{
     DiffItem, DiffKind, FailureClass, GeneratedUnitSet, ManagedObjectKind, ManagedObjectRef,
     MountDeclaration, MountDependency, NormalizedSnapshot, ObservedState, PlanAction,
     PlanActionType, QuadletType, ReconciliationPlan, SafetyCheck, SemanticDependencyEdge,
-    SemanticDependencyGraph, SemanticDependencyNode, ServiceDependencyEdit, UnitActiveState,
-    VerificationResult, VerificationStatus,
+    SemanticDependencyGraph, SemanticDependencyNode, ServiceDependencyEdit,
+    TemplateInstanceDisposition, TemplateInstanceNote, UnitActiveState, VerificationResult,
+    VerificationStatus, Workload,
 };
-use crate::core::unit::systemd_unit_for_quadlet_file;
+use crate::core::unit::{is_template_unit_file, systemd_unit_for_quadlet_file};
 use crate::core::validation::{detect_semantic_dependency_cycle, validate_desired_state};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
+/// Plans with the default template instance handling: running instances of a
+/// changed template keep their old definition.
 pub fn plan(
     desired: &DesiredState,
     observed: &ObservedState,
 ) -> Result<ReconciliationPlan, CoreError> {
+    plan_with_instance_restarts(desired, observed, false)
+}
+
+pub fn plan_with_instance_restarts(
+    desired: &DesiredState,
+    observed: &ObservedState,
+    restart_template_instances: bool,
+) -> Result<ReconciliationPlan, CoreError> {
     validate_desired_state(desired).map_err(map_validation_error)?;
+    let instance_dispositions =
+        template_instance_dispositions(desired, observed, restart_template_instances);
 
     let mut diffs = diff_workloads(&desired.workloads, &observed.workloads);
     order_diffs(&mut diffs);
@@ -55,6 +68,16 @@ pub fn plan(
             &container_stems,
             &automount_stems,
         );
+        if diff.kind == DiffKind::Remove {
+            // Running instances stop before their template file goes away.
+            let stops = instance_actions(
+                &instance_dispositions,
+                &diff.name,
+                TemplateInstanceDisposition::Stop,
+                PlanActionType::StopUnit,
+            );
+            actions.extend(stops);
+        }
         actions.append(&mut diff_actions);
     }
 
@@ -95,43 +118,35 @@ pub fn plan(
             .collect();
 
         for (kind, config_name) in &config_diffs {
-            // For Remove: the config path is absent from desired.managed_config_paths,
-            // so dependency_refs_for_workload_state would miss it. Augment a clone of
-            // desired with the removed path so the full dependency parser (EnvironmentFile=,
-            // Volume= roots, etc.) can resolve the dependency correctly.
-            let augmented_desired;
-            let effective_desired = if matches!(kind, DiffKind::Remove) {
-                augmented_desired = {
-                    let mut d = desired.clone();
-                    d.managed_config_paths.push(config_name.to_string());
-                    d
-                };
-                &augmented_desired
-            } else {
-                desired
-            };
-
-            for workload in &desired.workloads {
-                let depends = dependency_refs_for_workload_state(effective_desired, workload)
-                    .contains(&config_name.to_string());
-
-                if depends {
-                    // Gate on observed runtime active state for all diff kinds.
-                    // observed.units stores runtime names via systemd_unit_for_quadlet_file
-                    // (e.g. app.container → app.service), so convert before lookup.
-                    // This prevents RestartUnit from starting intentionally stopped services
-                    // on Change and Remove, and avoids unnecessary restarts in mixed plans.
-                    let runtime_name =
-                        systemd_unit_for_quadlet_file(&workload.systemd_unit_name);
-                    let should_restart =
-                        observed_active_units.contains(runtime_name.as_str());
-                    if should_restart && !already_restarted.contains(runtime_name.as_str()) {
-                        actions.push(action(PlanActionType::RestartUnit, &runtime_name));
-                        already_restarted.insert(runtime_name.clone());
-                    }
+            for workload in workloads_referencing_config(desired, kind, config_name) {
+                // Gate on observed runtime active state for all diff kinds.
+                // observed.units stores runtime names via systemd_unit_for_quadlet_file
+                // (e.g. app.container → app.service), so convert before lookup.
+                // This prevents RestartUnit from starting intentionally stopped services
+                // on Change and Remove, and avoids unnecessary restarts in mixed plans.
+                let runtime_name = systemd_unit_for_quadlet_file(&workload.systemd_unit_name);
+                let should_restart = observed_active_units.contains(runtime_name.as_str());
+                if should_restart && !already_restarted.contains(runtime_name.as_str()) {
+                    actions.push(action(PlanActionType::RestartUnit, &runtime_name));
+                    already_restarted.insert(runtime_name.clone());
                 }
             }
         }
+    }
+
+    // Activation guard (unit-activation/Template activation guard): whichever
+    // rule scheduled it, a template unit is never started, stopped or restarted.
+    actions.retain(|action| !is_template_activation(action));
+
+    // Opt-in instance restarts run after every write and reload.
+    for template in instance_dispositions.keys() {
+        let restarts = instance_actions(
+            &instance_dispositions,
+            template,
+            TemplateInstanceDisposition::Restart,
+            PlanActionType::RestartUnit,
+        );
+        actions.extend(restarts);
     }
 
     let plan_id = format!(
@@ -159,6 +174,146 @@ pub fn plan(
     enforce_plan_boundaries(&plan)?;
     Ok(plan)
 }
+
+/// Desired workloads whose contents reference the config file `config_name`
+/// (`EnvironmentFile=` path, `Volume=` source equal to it or a parent).
+fn workloads_referencing_config<'a>(
+    desired: &'a DesiredState,
+    kind: &DiffKind,
+    config_name: &str,
+) -> Vec<&'a Workload> {
+    // For Remove: the config path is absent from desired.managed_config_paths,
+    // so dependency_refs_for_workload_state would miss it. Augment a clone of
+    // desired with the removed path so the full dependency parser (EnvironmentFile=,
+    // Volume= roots, etc.) can resolve the dependency correctly.
+    let augmented_desired;
+    let effective_desired = if matches!(kind, DiffKind::Remove) {
+        augmented_desired = {
+            let mut d = desired.clone();
+            d.managed_config_paths.push(config_name.to_string());
+            d
+        };
+        &augmented_desired
+    } else {
+        desired
+    };
+    desired
+        .workloads
+        .iter()
+        .filter(|workload| {
+            dependency_refs_for_workload_state(effective_desired, workload)
+                .iter()
+                .any(|dependency| dependency == config_name)
+        })
+        .collect()
+}
+
+fn is_template_activation(action: &PlanAction) -> bool {
+    matches!(
+        action.action_type,
+        PlanActionType::StartUnit | PlanActionType::RestartUnit | PlanActionType::StopUnit
+    ) && is_template_unit_file(&systemd_unit_for_quadlet_file(&action.target))
+}
+
+/// What happens to each running template instance: `stop` for a removed
+/// template, and `keeps_old_definition` (or `restart` when requested) for a
+/// changed template or a desired template that references an added, changed
+/// or removed config file. Keyed by template file name; templates without
+/// running instances and volume templates are absent.
+pub fn template_instance_dispositions(
+    desired: &DesiredState,
+    observed: &ObservedState,
+    restart_template_instances: bool,
+) -> BTreeMap<String, Vec<TemplateInstanceNote>> {
+    let changed = if restart_template_instances {
+        TemplateInstanceDisposition::Restart
+    } else {
+        TemplateInstanceDisposition::KeepsOldDefinition
+    };
+    let mut affected = BTreeMap::new();
+    for diff in diff_workloads(&desired.workloads, &observed.workloads) {
+        let Some(quadlet_type) = diff
+            .desired
+            .as_ref()
+            .or(diff.observed.as_ref())
+            .map(|workload| workload.quadlet_type.clone())
+        else {
+            continue;
+        };
+        if quadlet_type == QuadletType::ConfigFile {
+            for workload in workloads_referencing_config(desired, &diff.kind, &diff.name) {
+                if is_template_unit_file(&workload.systemd_unit_name)
+                    && workload.quadlet_type != QuadletType::Volume
+                {
+                    affected
+                        .entry(workload.systemd_unit_name.clone())
+                        .or_insert(changed.clone());
+                }
+            }
+        } else if is_template_unit_file(&diff.name) && quadlet_type != QuadletType::Volume {
+            match diff.kind {
+                DiffKind::Remove => {
+                    affected.insert(diff.name.clone(), TemplateInstanceDisposition::Stop);
+                }
+                DiffKind::Change => {
+                    affected.insert(diff.name.clone(), changed.clone());
+                }
+                DiffKind::Add => {}
+            }
+        }
+    }
+    affected
+        .into_iter()
+        .filter_map(|(template, disposition)| {
+            let units = observed.template_instances.get(&template)?;
+            let notes = units
+                .iter()
+                .map(|unit| TemplateInstanceNote {
+                    unit: unit.clone(),
+                    disposition: disposition.clone(),
+                })
+                .collect::<Vec<_>>();
+            (!notes.is_empty()).then_some((template, notes))
+        })
+        .collect()
+}
+
+fn instance_actions(
+    dispositions: &BTreeMap<String, Vec<TemplateInstanceNote>>,
+    template: &str,
+    disposition: TemplateInstanceDisposition,
+    action_type: PlanActionType,
+) -> Vec<PlanAction> {
+    dispositions
+        .get(template)
+        .into_iter()
+        .flatten()
+        .filter(|note| note.disposition == disposition)
+        .map(|note| PlanAction {
+            action_type: action_type.clone(),
+            target: note.unit.clone(),
+            preconditions: vec![format!("{TEMPLATE_INSTANCE_PRECONDITION}{template}")],
+            postconditions: Vec::new(),
+        })
+        .collect()
+}
+
+/// Attaches each template's instance dispositions to its plan entry, so the
+/// rendered plan shows exactly what the executable plan does to instances.
+pub fn annotate_template_instances(
+    plan: &mut DeterministicReconciliationPlan,
+    dispositions: &BTreeMap<String, Vec<TemplateInstanceNote>>,
+) {
+    for action in &mut plan.actions {
+        if let Some(notes) = dispositions.get(&action.object_id) {
+            action.template_instances = notes.clone();
+        }
+    }
+}
+
+/// Precondition prefix marking an action on a running template instance; the
+/// rest names the template file (`template instance of site-build@.container`).
+pub const TEMPLATE_INSTANCE_PRECONDITION: &str = "template instance of ";
 
 pub fn build_semantic_dependency_graph(snapshot: &NormalizedSnapshot) -> SemanticDependencyGraph {
     let mut nodes: Vec<SemanticDependencyNode> = snapshot
@@ -397,6 +552,7 @@ pub fn plan_deterministic_reconciliation_with_runtime(
             DeterministicActionClass::NoOp
         };
         actions.push(DeterministicPlannedAction {
+            template_instances: Vec::new(),
             object_id: object_id.clone(),
             classification,
             reason: action_reason(
@@ -415,8 +571,12 @@ pub fn plan_deterministic_reconciliation_with_runtime(
         .iter()
         .map(|action| (action.object_id.clone(), action.classification.clone()))
         .collect::<BTreeMap<_, _>>();
+    // Templates are exempt from both dependency-driven restart rules; their
+    // running instances are reported as instance dispositions instead.
     for action in &mut actions {
-        if action.classification != DeterministicActionClass::NoOp {
+        if action.classification != DeterministicActionClass::NoOp
+            || is_template_unit_file(&action.object_id)
+        {
             continue;
         }
         if let Some(trigger) =
@@ -446,7 +606,9 @@ pub fn plan_deterministic_reconciliation_with_runtime(
     let deleted_ids: std::collections::HashSet<&str> =
         delete_ids.iter().map(String::as_str).collect();
     for action in &mut actions {
-        if action.classification != DeterministicActionClass::NoOp {
+        if action.classification != DeterministicActionClass::NoOp
+            || is_template_unit_file(&action.object_id)
+        {
             continue;
         }
         let trigger = desired_map
@@ -468,6 +630,7 @@ pub fn plan_deterministic_reconciliation_with_runtime(
 
     for object_id in delete_ids {
         actions.push(DeterministicPlannedAction {
+            template_instances: Vec::new(),
             object_id,
             classification: DeterministicActionClass::Delete,
             reason: "actual object is outside desired snapshot".to_string(),
@@ -749,6 +912,8 @@ fn actions_for_diff(
     automount_stems: &HashSet<String>,
 ) -> Vec<PlanAction> {
     let manage_unit = match quadlet_type {
+        // Templates are written and reloaded, never activated themselves.
+        _ if is_template_unit_file(name) => false,
         Some(QuadletType::SocketDropIn) => false,
         Some(QuadletType::ConfigFile) => false,
         Some(QuadletType::Volume) => false,

@@ -14,6 +14,12 @@ storage:
       contents:
         inline: |
           ${VM_HOSTNAME}
+    - path: /etc/zincati/config.d/90-disable-auto-updates.toml
+      mode: 0644
+      contents:
+        inline: |
+          [updates]
+          enabled = false
     - path: /usr/local/bin/core-ops-verify-ready
       mode: 0755
       contents:

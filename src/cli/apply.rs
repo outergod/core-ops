@@ -9,6 +9,7 @@ use crate::cli::report::{
 };
 use crate::core::errors::CoreError;
 use crate::core::evaluate::build_desired_snapshot_from_state;
+use crate::core::planner::{annotate_template_instances, template_instance_dispositions};
 use crate::core::reconcile::{
     normalize_verification_results_for_desired, reconcile_apply, reconcile_apply_with_retry,
     reconcile_deterministic_plan_with_runtime, reconcile_plan, reconcile_rollback,
@@ -16,7 +17,7 @@ use crate::core::reconcile::{
 };
 use crate::core::types::{
     DeterministicPersistedState, FailureClass, ReconcileRun, ReconciliationStatus,
-    RetainedAppliedSnapshot, RollbackTargetCandidate, RunStatus,
+    RetainedAppliedSnapshot, RollbackTargetCandidate, RunStatus, TemplateInstanceDisposition,
 };
 use crate::core::verify::verify_state;
 use crate::io::apply::{
@@ -37,9 +38,11 @@ pub fn apply(
     revision: &str,
     quadlet_dir: &Path,
     reload_systemd: bool,
+    restart_template_instances: bool,
 ) -> Result<ReconcileRun, CoreError> {
     let repo_source = repo_source.to_string();
     let deps = ReconcileDependencies {
+        restart_template_instances,
         load_desired: &|| load_desired_state(&repo_source, revision).map_err(map_plan_error),
         read_observed: &|desired| {
             read_observed_state(quadlet_dir, Some(desired), None).map_err(map_plan_error)
@@ -190,8 +193,10 @@ pub fn apply_with_report(
     target: &ApplyTarget,
     quadlet_dir: &Path,
     reload_systemd: bool,
+    restart_template_instances: bool,
 ) -> Result<ApplyReportBundle, CoreError> {
     let deps = ReconcileDependencies {
+        restart_template_instances,
         load_desired: &|| target.load_desired(),
         read_observed: &|desired| {
             read_observed_state(quadlet_dir, Some(desired), None).map_err(map_plan_error)
@@ -253,6 +258,7 @@ pub fn apply_with_report(
         None => None,
     };
     let result = reconcile_apply_with_retry(&deps, DEFAULT_RETRY_BUDGET)?;
+    note_template_instances(&mut deterministic, &result.template_instances);
     if result
         .desired
         .mount_declarations
@@ -345,6 +351,7 @@ pub fn apply_with_report_streaming<F>(
     target: &ApplyTarget,
     quadlet_dir: &Path,
     reload_systemd: bool,
+    restart_template_instances: bool,
     mode: ApplyHumanMode,
     emit: F,
 ) -> Result<ApplyReportBundle, CoreError>
@@ -352,6 +359,7 @@ where
     F: FnMut(&str),
 {
     let plan_deps = ReconcileDependencies {
+        restart_template_instances,
         load_desired: &|| target.load_desired(),
         read_observed: &|desired| {
             read_observed_state(quadlet_dir, Some(desired), None).map_err(map_plan_error)
@@ -404,6 +412,7 @@ where
 
     let stream_quadlet_dir = quadlet_dir.to_path_buf();
     let deps = ReconcileDependencies {
+        restart_template_instances,
         load_desired: &|| target.load_desired(),
         read_observed: &|desired| {
             read_observed_state(&stream_quadlet_dir, Some(desired), None).map_err(map_plan_error)
@@ -451,6 +460,7 @@ where
         None => None,
     };
     let result = reconcile_apply_with_retry(&deps, DEFAULT_RETRY_BUDGET)?;
+    note_template_instances(&mut deterministic, &result.template_instances);
     if result
         .desired
         .mount_declarations
@@ -550,6 +560,7 @@ pub fn apply_with_report_streaming_interactive<F>(
     target: &ApplyTarget,
     quadlet_dir: &Path,
     reload_systemd: bool,
+    restart_template_instances: bool,
     mode: ApplyHumanMode,
     emit: F,
 ) -> Result<ApplyReportBundle, CoreError>
@@ -557,6 +568,7 @@ where
     F: FnMut(ApplyInteractiveEvent),
 {
     let plan_deps = ReconcileDependencies {
+        restart_template_instances,
         load_desired: &|| target.load_desired(),
         read_observed: &|desired| {
             read_observed_state(quadlet_dir, Some(desired), None).map_err(map_plan_error)
@@ -609,6 +621,7 @@ where
 
     let stream_quadlet_dir = quadlet_dir.to_path_buf();
     let deps = ReconcileDependencies {
+        restart_template_instances,
         load_desired: &|| target.load_desired(),
         read_observed: &|desired| {
             read_observed_state(&stream_quadlet_dir, Some(desired), None).map_err(map_plan_error)
@@ -663,6 +676,7 @@ where
         None => None,
     };
     let result = reconcile_apply_with_retry(&deps, DEFAULT_RETRY_BUDGET)?;
+    note_template_instances(&mut deterministic, &result.template_instances);
     if result
         .desired
         .mount_declarations
@@ -780,6 +794,7 @@ pub fn execute_rollback_with_report(
     target_revision_id: &str,
     quadlet_dir: &Path,
     reload_systemd: bool,
+    restart_template_instances: bool,
     state_path: Option<std::path::PathBuf>,
     plan_only: bool,
 ) -> Result<ApplyReportBundle, CoreError> {
@@ -803,12 +818,17 @@ pub fn execute_rollback_with_report(
                 "deterministic rollback state is absent",
             )
         })?;
-    let rollback_preview = reconcile_rollback(
+    let mut rollback_preview = reconcile_rollback(
         &rollback_state,
         &actual.scope_id,
         target_revision_id,
         &actual,
     )?;
+    // The preview shows what the rollback does to running template instances,
+    // as `plan` does (operator-output/Plan instance lines).
+    let template_instances =
+        template_instance_dispositions(&desired, &observed, restart_template_instances);
+    annotate_template_instances(&mut rollback_preview.plan, &template_instances);
     let preview = format_rollback_report(&rollback_preview.target, &rollback_preview.plan);
     let preview_json =
         format_rollback_report_json(&rollback_preview.target, &rollback_preview.plan);
@@ -821,47 +841,36 @@ pub fn execute_rollback_with_report(
             failure_class: None,
             summary: format!("rollback plan ready for {}", target_revision_id),
         };
+        let plan = reconcile_plan(&ReconcileDependencies {
+            restart_template_instances,
+            load_desired: &|| {
+                load_desired_state(repo_source, target_revision_id).map_err(map_plan_error)
+            },
+            read_observed: &|desired| {
+                read_observed_state(quadlet_dir, Some(desired), None).map_err(map_plan_error)
+            },
+            apply_plan: &|plan, desired| {
+                apply_plan_with_desired(plan, desired, quadlet_dir, reload_systemd)
+                    .map(|_| ())
+                    .map_err(map_apply_error)
+            },
+        })?
+        .plan;
         return Ok(ApplyReportBundle {
             result: ApplyResult {
                 run,
                 verification_results: Vec::new(),
                 desired,
                 convergence: None,
-                plan: reconcile_plan(&ReconcileDependencies {
-                    load_desired: &|| {
-                        load_desired_state(repo_source, target_revision_id).map_err(map_plan_error)
-                    },
-                    read_observed: &|desired| {
-                        read_observed_state(quadlet_dir, Some(desired), None)
-                            .map_err(map_plan_error)
-                    },
-                    apply_plan: &|plan, desired| {
-                        apply_plan_with_desired(plan, desired, quadlet_dir, reload_systemd)
-                            .map(|_| ())
-                            .map_err(map_apply_error)
-                    },
-                })?
-                .plan,
+                template_instances,
+                plan: plan.clone(),
             },
             human_report: preview.clone(),
             verbose_report: preview,
             machine_report: preview_json,
             result_report: String::new(),
             result_machine_report: String::new(),
-            plan: reconcile_plan(&ReconcileDependencies {
-                load_desired: &|| {
-                    load_desired_state(repo_source, target_revision_id).map_err(map_plan_error)
-                },
-                read_observed: &|desired| {
-                    read_observed_state(quadlet_dir, Some(desired), None).map_err(map_plan_error)
-                },
-                apply_plan: &|plan, desired| {
-                    apply_plan_with_desired(plan, desired, quadlet_dir, reload_systemd)
-                        .map(|_| ())
-                        .map_err(map_apply_error)
-                },
-            })?
-            .plan,
+            plan,
         });
     }
 
@@ -869,6 +878,7 @@ pub fn execute_rollback_with_report(
         &ApplyTarget::initd(repo_source, target_revision_id, Some(state_path.clone())),
         quadlet_dir,
         reload_systemd,
+        restart_template_instances,
     )?;
 
     // After a successful rollback, mark controller as Detached.
@@ -989,6 +999,25 @@ pub fn synthetic_stateless_provenance(
             attempted_observed_divergence: None,
         },
         detached: false,
+    }
+}
+
+/// Attaches the executed plan's instance dispositions to the rendered plan and
+/// logs each running instance left on its old definition.
+fn note_template_instances(
+    deterministic: &mut crate::core::types::DeterministicReconciliationPlan,
+    dispositions: &crate::core::reconcile::TemplateInstanceDispositions,
+) {
+    annotate_template_instances(deterministic, dispositions);
+    for (template, notes) in dispositions {
+        for note in notes {
+            if note.disposition == TemplateInstanceDisposition::KeepsOldDefinition {
+                log::info!(
+                    "instance {} keeps the old definition of {template} until its next start",
+                    note.unit
+                );
+            }
+        }
     }
 }
 

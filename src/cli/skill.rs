@@ -29,7 +29,7 @@ const SKILL_NAME: &str = "core-ops-source-repo";
 /// no runtime access to the source repository.
 const SKILL_BUNDLE: &[(&str, &[u8])] = &[(
     "SKILL.md",
-    include_bytes!("../../specs/016-source-repository-layout/skill/SKILL.md"),
+    include_bytes!("../../skill/core-ops-source-repo/SKILL.md"),
 )];
 
 /// Run `core-ops skill install` in the mode selected by `args`.

@@ -11,7 +11,8 @@ use crate::core::types::{
     PlanEntry, PlanEntryAction, PlanOutputView, PlanSummaryView, QuadletType, ReconcileRun,
     ReconciliationPlan, ResultEntry, ResultFinalState, ResultOutcome, ResultOutputView,
     ResultSummaryView, RevisionContext, RollbackTargetCandidate, SemanticDiffKind,
-    SemanticDiffView, VerificationResult, VerificationRunMode, VerificationRunOutcome,
+    SemanticDiffView, TemplateInstanceDisposition, TemplateInstanceNote, VerificationResult,
+    VerificationRunMode, VerificationRunOutcome,
 };
 use crate::core::unit::systemd_unit_for_quadlet_file;
 use crate::core::validation::{
@@ -2278,6 +2279,7 @@ pub fn build_plan_output(plan: &DeterministicReconciliationPlan) -> PlanOutputVi
                 diff: build_semantic_diff(action),
                 unchanged: Some(unchanged),
                 notes: None,
+                instances: action.template_instances.clone(),
             }
         })
         .collect::<Vec<_>>();
@@ -2789,6 +2791,10 @@ fn render_entry(
         label_column,
     ));
     let mut has_details = false;
+    for instance in &entry.instances {
+        output.push_str(&format!("    {}\n", instance_line(instance)));
+        has_details = true;
+    }
     if let Some(cause) = full_cause_line(entry) {
         output.push_str(&format!("    {}\n", cause));
         has_details = true;
@@ -2815,6 +2821,17 @@ fn render_entry(
         has_details = true;
     }
     has_details
+}
+
+fn instance_line(instance: &TemplateInstanceNote) -> String {
+    let outcome = match instance.disposition {
+        TemplateInstanceDisposition::KeepsOldDefinition => {
+            "keeps the old definition until its next start"
+        }
+        TemplateInstanceDisposition::Restart => "will be restarted",
+        TemplateInstanceDisposition::Stop => "will be stopped",
+    };
+    format!("instance {} {outcome}", instance.unit)
 }
 
 fn should_render_plan_dependencies(

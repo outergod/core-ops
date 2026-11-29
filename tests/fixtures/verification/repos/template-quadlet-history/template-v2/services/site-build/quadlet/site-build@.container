@@ -1,0 +1,16 @@
+[Unit]
+Description=Verification template-quadlet run-once site build for %i
+Requires=cache-volume@%i.service
+After=cache-volume@%i.service
+
+[Container]
+Image=docker.io/library/caddy:2.10.2-alpine
+ContainerName=site-build-%i
+Exec=sh -c "echo started >> /cache/starts && exec sleep 600"
+RunInit=true
+Environment=TEMPLATE_REVISION=2
+EnvironmentFile=/etc/site-build/env
+Volume=systemd-cache-%i:/cache
+
+[Service]
+Type=oneshot

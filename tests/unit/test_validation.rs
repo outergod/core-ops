@@ -265,6 +265,7 @@ fn plan_output_validation_rejects_non_sequential_order_indices() {
             total_count: Some(1),
         },
         entries: vec![PlanEntry {
+            instances: Vec::new(),
             object: ManagedObjectRef {
                 resource_type: "service".to_string(),
                 name: "alpha.service".to_string(),
@@ -318,6 +319,7 @@ fn plan_output_validation_rejects_non_noop_entries_without_causes() {
             total_count: Some(1),
         },
         entries: vec![PlanEntry {
+            instances: Vec::new(),
             object: ManagedObjectRef {
                 resource_type: "service".to_string(),
                 name: "alpha.service".to_string(),
@@ -335,4 +337,46 @@ fn plan_output_validation_rejects_non_noop_entries_without_causes() {
     .unwrap_err();
 
     assert!(err.message.contains("must include a cause"));
+}
+
+fn unit_workload(file_name: &str, quadlet_type: QuadletType) -> Workload {
+    Workload {
+        name: file_name
+            .rsplit_once('.')
+            .map_or(file_name, |(stem, _)| stem)
+            .to_string(),
+        quadlet_type,
+        quadlet_contents: String::new(),
+        systemd_unit_name: file_name.to_string(),
+        enabled_state: EnabledState::Enabled,
+        restart_policy: RestartPolicy::Always,
+    }
+}
+
+#[test]
+fn rejects_template_volume_and_container_sharing_a_runtime_unit() {
+    let mut desired = base_desired();
+    desired.workloads = vec![
+        unit_workload("cache@.volume", QuadletType::Volume),
+        unit_workload("cache-volume@.container", QuadletType::Container),
+    ];
+    let err = validate_desired_state(&desired).expect_err("conflict rejected");
+    assert_eq!(
+        err.message,
+        "runtime unit conflict: cache-volume@.service (cache-volume@.container, cache@.volume)"
+    );
+}
+
+#[test]
+fn rejects_volume_and_container_sharing_a_runtime_unit() {
+    let mut desired = base_desired();
+    desired.workloads = vec![
+        unit_workload("data.volume", QuadletType::Volume),
+        unit_workload("data-volume.container", QuadletType::Container),
+    ];
+    let err = validate_desired_state(&desired).expect_err("conflict rejected");
+    assert_eq!(
+        err.message,
+        "runtime unit conflict: data-volume.service (data-volume.container, data.volume)"
+    );
 }

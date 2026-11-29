@@ -117,6 +117,7 @@ fn plan_includes_mount_units_dependency_semantics_and_prepare_path_actions() {
         observed_revision_id: Some("obs".to_string()),
         units: Vec::new(),
         workloads: Vec::new(),
+        template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
     };
@@ -199,6 +200,7 @@ fn plan_includes_automount_units_and_explicit_dependency_semantics() {
         observed_revision_id: Some("obs".to_string()),
         units: Vec::new(),
         workloads: Vec::new(),
+        template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
     };

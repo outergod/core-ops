@@ -654,3 +654,167 @@ fn deterministic_plan_renders_restart_with_because_and_dependency_tree() {
     assert!(!summary.contains("object missing from actual state"));
     assert!(!summary.contains("actual object is outside desired snapshot"));
 }
+
+// ---- Template units (reconciliation/Dependency-driven restart classification) ----
+
+#[test]
+fn template_depending_on_an_updated_config_stays_no_op_with_instance_dispositions() {
+    use core_ops::core::planner::annotate_template_instances;
+    use core_ops::core::types::{TemplateInstanceDisposition, TemplateInstanceNote};
+
+    let snapshot = |env: &str| NormalizedSnapshot {
+        revision_id: Some("rev".to_string()),
+        scope_id: "host:alpha".to_string(),
+        objects: vec![
+            object(
+                "/etc/site-build/env",
+                ManagedObjectKind::RenderedArtifact,
+                &[("contents", env)],
+                &[],
+            ),
+            object(
+                "site-build@.container",
+                ManagedObjectKind::QuadletResource,
+                &[("contents", "EnvironmentFile=/etc/site-build/env")],
+                &["/etc/site-build/env"],
+            ),
+        ],
+    };
+    let desired = snapshot("B=2");
+    let actual = snapshot("B=1");
+    let mut result = reconcile_deterministic_plan(&desired, Some(&actual), &actual)
+        .expect("deterministic plan");
+    let note = TemplateInstanceNote {
+        unit: "site-build@main.service".to_string(),
+        disposition: TemplateInstanceDisposition::KeepsOldDefinition,
+    };
+    annotate_template_instances(
+        &mut result.plan,
+        &[("site-build@.container".to_string(), vec![note.clone()])]
+            .into_iter()
+            .collect(),
+    );
+    let template = result
+        .plan
+        .actions
+        .iter()
+        .find(|action| action.object_id == "site-build@.container")
+        .expect("template entry");
+    assert_eq!(template.classification, DeterministicActionClass::NoOp);
+    assert_eq!(template.template_instances, vec![note]);
+    let config = result
+        .plan
+        .actions
+        .iter()
+        .find(|action| action.object_id == "/etc/site-build/env")
+        .expect("config entry");
+    assert!(config.template_instances.is_empty());
+}
+
+#[test]
+fn template_referencing_a_removed_config_stays_no_op() {
+    let template = object(
+        "site-build@.container",
+        ManagedObjectKind::QuadletResource,
+        &[("contents", "EnvironmentFile=/etc/site-build/env")],
+        &[],
+    );
+    let desired = NormalizedSnapshot {
+        revision_id: Some("rev-2".to_string()),
+        scope_id: "host:alpha".to_string(),
+        objects: vec![template.clone()],
+    };
+    let actual = NormalizedSnapshot {
+        revision_id: Some("rev-1".to_string()),
+        scope_id: "host:alpha".to_string(),
+        objects: vec![
+            object(
+                "/etc/site-build/env",
+                ManagedObjectKind::RenderedArtifact,
+                &[("contents", "B=1")],
+                &[],
+            ),
+            template,
+        ],
+    };
+    let result =
+        reconcile_deterministic_plan(&desired, None, &actual).expect("deterministic plan");
+    let entry = result
+        .plan
+        .actions
+        .iter()
+        .find(|action| action.object_id == "site-build@.container")
+        .expect("template entry");
+    assert_eq!(entry.classification, DeterministicActionClass::NoOp);
+}
+
+#[test]
+fn new_template_gets_no_recovery_start() {
+    use core_ops::core::reconcile::{reconcile_apply, ReconcileDependencies};
+    use core_ops::core::types::{
+        Boundaries, BoundaryScope, DesiredState, EnabledState, Invariant, ObservedState,
+        PlanActionType, QuadletType, ReconciliationPlan, RestartPolicy, Workload,
+    };
+    use std::cell::RefCell;
+
+    let template = Workload {
+        name: "site-build@".to_string(),
+        quadlet_type: QuadletType::Container,
+        quadlet_contents: "[Container]\nImage=alpine\n".to_string(),
+        systemd_unit_name: "site-build@.container".to_string(),
+        enabled_state: EnabledState::Enabled,
+        restart_policy: RestartPolicy::Always,
+    };
+    let desired = DesiredState {
+        repository_ref: "repo".to_string(),
+        revision_id: "rev".to_string(),
+        requested_repository: None,
+        requested_ref: None,
+        workloads: vec![template.clone()],
+        mount_declarations: Vec::new(),
+        mount_dependencies: Vec::new(),
+        managed_config_paths: Vec::new(),
+        managed_config_roots: Vec::new(),
+        invariants: vec![Invariant::BoundariesDeclared, Invariant::DeterministicPlan],
+        boundaries: Boundaries {
+            scopes: vec![BoundaryScope::QuadletSystemd],
+        },
+    };
+    let applied = RefCell::new(false);
+    let executed: RefCell<Option<ReconciliationPlan>> = RefCell::new(None);
+    let observed = |workloads: Vec<Workload>| ObservedState {
+        observed_revision_id: None,
+        units: Vec::new(),
+        workloads,
+        template_instances: Default::default(),
+        last_reconcile_id: None,
+        host_info: None,
+    };
+    let deps = ReconcileDependencies {
+        load_desired: &|| Ok(desired.clone()),
+        read_observed: &|_| {
+            Ok(if *applied.borrow() {
+                observed(vec![template.clone()])
+            } else {
+                observed(Vec::new())
+            })
+        },
+        apply_plan: &|plan, _| {
+            *executed.borrow_mut() = Some(plan.clone());
+            *applied.borrow_mut() = true;
+            Ok(())
+        },
+        restart_template_instances: false,
+    };
+    let result = reconcile_apply(&deps).expect("apply");
+    let plan = executed.borrow().clone().expect("plan executed");
+    assert!(
+        !plan.actions.iter().any(|action| matches!(
+            action.action_type,
+            PlanActionType::StartUnit | PlanActionType::RestartUnit
+        )),
+        "{:?}",
+        plan.actions
+    );
+    assert_eq!(result.run.summary, "converged");
+}

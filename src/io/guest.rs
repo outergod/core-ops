@@ -2,9 +2,10 @@ use crate::core::boundaries::VerificationGuestBoundary;
 use crate::core::errors::CoreError;
 use crate::core::types::FailureClass;
 use crate::core::verification_model::{GuestCommandOutput, LibvirtGuestHandle};
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::thread::sleep;
+use std::thread::{sleep, JoinHandle};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,6 +69,11 @@ impl GuestCommandRunner {
                     format!("failed to launch {context}: {rendered}: {err}"),
                 )
             })?;
+            // Drain both pipes while waiting; an unread pipe fills up and
+            // blocks the child (verification-harness/Guest command output
+            // does not stall steps).
+            let stdout = spawn_reader(child.stdout.take());
+            let stderr = spawn_reader(child.stderr.take());
             let deadline = Instant::now() + timeout;
             loop {
                 if let Some(status) = child.try_wait().map_err(|err| {
@@ -76,21 +82,17 @@ impl GuestCommandRunner {
                         format!("failed to poll {context}: {rendered}: {err}"),
                     )
                 })? {
-                    let output = child.wait_with_output().map_err(|err| {
-                        CoreError::new(
-                            FailureClass::Apply,
-                            format!("failed to collect {context} output: {rendered}: {err}"),
-                        )
-                    })?;
                     return Ok(GuestCommandOutput {
                         status_code: status.code().unwrap_or(1),
-                        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-                        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+                        stdout: join_reader(stdout),
+                        stderr: join_reader(stderr),
                     });
                 }
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
+                    // The readers are not joined: a grandchild may still hold
+                    // the pipes, and the threads end once it closes them.
                     return Err(CoreError::new(
                         FailureClass::Transient,
                         format!("{context} timed out after {}s: {rendered}", timeout.as_secs()),
@@ -298,6 +300,23 @@ fn common_ssh_options() -> [&'static str; 4] {
     ]
 }
 
+fn spawn_reader<R: Read + Send + 'static>(pipe: Option<R>) -> Option<JoinHandle<Vec<u8>>> {
+    pipe.map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buffer = Vec::new();
+            let _ = pipe.read_to_end(&mut buffer);
+            buffer
+        })
+    })
+}
+
+fn join_reader(reader: Option<JoinHandle<Vec<u8>>>) -> String {
+    reader
+        .and_then(|handle| handle.join().ok())
+        .map(|bytes| String::from_utf8_lossy(&bytes).to_string())
+        .unwrap_or_default()
+}
+
 fn shell_escape(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
@@ -331,5 +350,26 @@ mod tests {
 
         assert_eq!(err.class, crate::core::types::FailureClass::Transient);
         assert!(err.message.contains("timed out"));
+    }
+
+    #[test]
+    fn run_output_with_timeout_collects_output_larger_than_a_pipe() {
+        let runner = GuestCommandRunner::default();
+        let mut command = std::process::Command::new("bash");
+        command
+            .arg("-c")
+            .arg("head -c 1048576 /dev/zero | tr '\\0' x; head -c 300000 /dev/zero | tr '\\0' y >&2");
+
+        let output = runner
+            .run_output_with_timeout(
+                &mut command,
+                "test command",
+                Some(std::time::Duration::from_secs(10)),
+            )
+            .expect("large output must not stall the command");
+
+        assert_eq!(output.status_code, 0);
+        assert_eq!(output.stdout.len(), 1_048_576);
+        assert_eq!(output.stderr.len(), 300_000);
     }
 }
