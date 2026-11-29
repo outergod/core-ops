@@ -67,7 +67,7 @@ Execution under the existing apply:
   - that requirement's text is already at 465 of 500 characters, so the ordering is stated in the socket-specific quadlet-artifacts "Socket restart ordering".
 
 Alternatives considered:
-- *A compound `RestartSocket` action executed back-to-back in phase 2.* It would close the activation window. Rejected for this change: it adds a mutation type (and with it boundaries, apply events and the supported-actions requirement) and changes "Deferred unit activation", which the parallel change `support-template-quadlets` owns.
+- *A compound `RestartSocket` action executed back-to-back in phase 2.* It would close the activation window. Rejected for this change: it adds a mutation type (and with it boundaries, apply events and the supported-actions requirement) and changes "Deferred unit activation".
 - *Start the service inside the socket's own diff.* Rejected because the second of two sockets activating the same service would then be refused.
 - *Leave the container's restart in its diff.* Rejected because phase 2 would restart the service (container rank 7) before the socket restart (socket rank 9), and systemd would refuse the restart.
 
@@ -88,9 +88,13 @@ It would also reverse quadlet-artifacts "Socket drop-in placement", which delibe
 - *Alternative*: fold the fix in with a marker. Rejected because of the one-time restart storm and the requirement reversal.
 
 ### D8. Plan shows the stop and start on the socket's entry
-The entry of each created or changed socket, or socket drop-in, whose diff triggers a bracket carries `activated_service` (`unit`, `disposition` `stop_start`), and human plan prints one line beneath it (operator-output "Plan entry activated service", "Plan activated service line"). The field is filled from the executable plan's bracket, which `plan` already computes from the same observation, so plan shows exactly the steps apply runs. Entry actions and summary counts stay unchanged, and the service gets no entry of its own, because it may be unmanaged (quadlet-artifacts "Socket service runtime state is observed"). Apply reports the steps under the first entry that carries them, as `support-template-quadlets` does for template instances. The field is a new optional entry field, so "Plan JSON document", which that change MODIFIES, stays untouched here.
+The entry of each created or changed socket, or socket drop-in, whose diff triggers a bracket carries `activated_service` (`unit`, `disposition` `stop_start`), and human plan prints one line beneath it (operator-output "Plan entry activated service", "Plan activated service line"). The field is filled from the executable plan's bracket, which `plan` already computes from the same observation, so plan shows exactly the steps apply runs. Entry actions and summary counts stay unchanged, and the service gets no entry of its own, because it may be unmanaged (quadlet-artifacts "Socket service runtime state is observed"). Apply reports the steps under the first entry that carries them, as `support-template-quadlets` does for template instances. "Plan JSON document" lists the optional entry fields, so this change adds `activated_service` there next to `instances`.
 - *Alternative*: execution steps without plan output, as first drafted. Rejected: plan is what the operator gets, and a stopped service is disruption worth showing.
 - *Alternative*: add a socket-to-service dependency edge so the service shows as `restart`. Rejected because the deterministic classification ignores runtime state. An inactive service would then show a restart that apply never runs, which is D22 and D17 again.
+
+### D9. Templates stay out of the sequence
+`support-template-quadlets` (v3.1.0) ends `plan_with_instance_restarts` with an activation guard that drops every start, restart or stop whose target resolves to a template unit (unit-activation "Templates are never activated"). The bracket is made of ordinary actions emitted before that pass, so the guard removes any that target a template: a template socket such as `app@.socket`, or a drop-in under it, gets no bracket. `activated_service` is filled from the action list after the guard, so it never names an action the guard removed. Template instance stops and restarts carry the `template instance of` precondition and are not socket services.
+- *Alternative: skip templates when building the socket set.* Rejected. It repeats the guard's rule in one more place, and the guard already covers rules added later.
 
 ## Risks / Trade-offs
 

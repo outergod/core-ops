@@ -40,3 +40,20 @@ Apply SHALL report the stop and start of an activated service as part of the fir
 #### Scenario: Service start fails
 - **WHEN** `systemctl start traefik.service` fails during that apply
 - **THEN** the failure block names `socket/traefik.socket`, its message contains `traefik.service`, and apply exits 1
+
+## MODIFIED Requirements
+
+### Requirement: Plan JSON document
+`plan --json` SHALL print an object with `view_kind` `plan`, `revision_context`, `summary` and `entries`, and no other top-level field. `entries` SHALL hold one entry per managed object in deterministic plan order, including unchanged objects and objects to delete. Each entry SHALL have `object`, `action`, `causes`, `dependencies`, `order_index` (0-based and consecutive), `unchanged` (true only for `no_op`) and, when applicable, `diff`, `instances` and `activated_service`.
+
+#### Scenario: Update and dependent restart are separate entries
+- **WHEN** a config file changes and a container that depends on it must restart
+- **THEN** `entries` holds one `update` entry for the config file and one `restart` entry for the container, each with its own causes
+
+#### Scenario: No legacy diff list
+- **WHEN** `plan --json` runs
+- **THEN** the document has no top-level `diffs` field
+
+#### Scenario: Template update with a running instance
+- **WHEN** `site-build@.container` changes while `site-build@main.service` runs
+- **THEN** the template's entry has action `update` and an `instances` array, and no entry exists for `site-build@main.service`

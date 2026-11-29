@@ -15,6 +15,7 @@
 - [ ] 3.3 Stop `should_start_service_for_socket` from applying to socket changes; it now applies only to creation (design D5). Verify with a `tests/unit/test_planner.rs` case for "Socket changes while its container's service is inactive", verify that the existing "Socket created alongside its container" test still passes with `app.service` started once after `app.socket`, and that "Socket added to a running service" yields one stop and one start of `app.service`.
 - [ ] 3.4 Route the drop-in `Remove` path, unreachable today, and the drop-in `Add`/`Change` path through the same socket set, so that they follow the same sequence (design D7). Verify with the existing `plan_restarts_socket_when_socket_dropin_removed` and the new case "Drop-in changed while the service runs" in `tests/unit/test_planner.rs`.
 - [ ] 3.5 Add every service that the socket service pass starts or restarts to the config-restart deduplication set (reconciliation "Config restart deduplication", design D6). Verify with a `tests/integration/test_plan.rs` case for "Socket and consumed config change while the service runs": one stop, one start and no config-driven restart of `app.service`.
+- [ ] 3.6 Emit the bracket before the activation guard at the end of `plan_with_instance_restarts` (design D9). Verify with a `tests/unit/test_planner.rs` case where `app@.socket` and `app@.container` change while observed active: the plan has no action targeting `app@.service` or `app@.socket` beyond writes and reloads, and the deterministic plan has no `activated_service`.
 
 ## 4. Apply-level integration
 
@@ -23,7 +24,7 @@
 
 ## 5. Plan output
 
-- [ ] 5.1 Add `activated_service` (`unit`, `disposition`) as an optional field on the plan entry type in `src/core/types.rs`, filled from the executable plan's bracket for the entry of each socket or socket drop-in that triggers it (design D8). Verify with `tests/integration/test_plan.rs` cases for every scenario of operator-output "Plan entry activated service", including that summary counts are unchanged and `traefik.service` has no entry.
+- [ ] 5.1 Add `activated_service` (`unit`, `disposition`) as an optional field on the plan entry type in `src/core/types.rs`, filled from the executable plan's bracket, after the activation guard, for the entry of each socket or socket drop-in that triggers it (design D8, D9), and list it in operator-output "Plan JSON document". Verify with `tests/integration/test_plan.rs` cases for every scenario of operator-output "Plan entry activated service", including that summary counts are unchanged and `traefik.service` has no entry.
 - [ ] 5.2 In `src/cli/report.rs`, print `service <unit> will be stopped for the socket change and started again` beneath such an entry, after the entry line and before diff evidence. Verify with a `tests/integration/test_plan.rs` human-output case for "Plan activated service line".
 
 ## 6. Accepted VM scenarios
