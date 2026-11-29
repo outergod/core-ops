@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -9,7 +9,11 @@ use crate::core::types::{
     UnitActiveState, Workload,
 };
 use crate::io::repo::NATIVE_UNIT_MANAGED_MARKER;
-use crate::core::unit::systemd_unit_for_quadlet_file;
+use crate::core::unit::{
+    is_template_unit_file, systemd_unit_for_quadlet_file, template_instance_pattern,
+    template_instance_unit_file,
+    template_unit_parts,
+};
 use crate::io::quadlet::{
     normalize_socket_contents, parse_quadlet_name, read_quadlet_dir, QuadletError,
     SOCKET_MANAGED_MARKER,
@@ -80,12 +84,19 @@ pub fn read_observed_state(
     if let Some(desired) = desired {
         workloads.extend(read_config_files(&desired.managed_config_roots)?);
     }
-    let units = read_systemd_units(&workloads)?;
+    let systemd = systemctl_available();
+    let units = read_systemd_units(&workloads, systemd)?;
+    let template_instances = if systemd {
+        read_template_instances(&workloads)
+    } else {
+        BTreeMap::new()
+    };
 
     Ok(ObservedState {
         observed_revision_id,
         units,
         workloads,
+        template_instances,
         last_reconcile_id: None,
         host_info: None,
     })
@@ -409,8 +420,11 @@ fn desired_socket_dropins(desired: &DesiredState) -> HashSet<String> {
         .collect()
 }
 
-fn read_systemd_units(workloads: &[Workload]) -> Result<Vec<ObservedUnit>, ObservedError> {
-    if !systemctl_available() {
+fn read_systemd_units(
+    workloads: &[Workload],
+    systemd: bool,
+) -> Result<Vec<ObservedUnit>, ObservedError> {
+    if !systemd {
         log::warn!("systemctl unavailable; skipping unit discovery");
         return Ok(Vec::new());
     }
@@ -423,12 +437,119 @@ fn read_systemd_units(workloads: &[Workload]) -> Result<Vec<ObservedUnit>, Obser
         ) {
             continue;
         }
+        // systemd cannot describe a template unit without an instance name
+        // (unit-activation/Templates are never queried).
+        if is_template_unit_file(&workload.systemd_unit_name) {
+            continue;
+        }
         let unit_name = systemd_unit_for_quadlet_file(&workload.systemd_unit_name);
         if let Some(unit) = query_unit_state(&unit_name)? {
             units.push(unit);
         }
     }
 
+    Ok(units)
+}
+
+/// Lists the running instances of every observed template except volume
+/// templates, keyed by template file name. A failed listing only warns
+/// (unit-activation/Instance discovery failure is not fatal).
+fn read_template_instances(workloads: &[Workload]) -> BTreeMap<String, Vec<String>> {
+    let unit_files: BTreeSet<&str> = workloads
+        .iter()
+        .map(|workload| workload.systemd_unit_name.as_str())
+        .collect();
+    let mut instances = BTreeMap::new();
+    for workload in workloads {
+        let template = workload.systemd_unit_name.as_str();
+        if workload.quadlet_type == QuadletType::Volume {
+            continue;
+        }
+        let Some(pattern) = template_instance_pattern(template) else {
+            continue;
+        };
+        let listing = Command::new("systemctl")
+            .args([
+                "list-units",
+                "--full",
+                "--plain",
+                "--no-legend",
+                "--no-pager",
+                "--state=active,activating,reloading",
+            ])
+            .arg(&pattern)
+            .output()
+            .map(|output| InstanceListing {
+                success: output.status.success(),
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            })
+            .unwrap_or_else(|err| InstanceListing {
+                success: false,
+                stdout: String::new(),
+                stderr: err.to_string(),
+            });
+        match template_instances_from_listing(template, &listing) {
+            Ok(units) => {
+                // A unit with its own file on the host is loaded from that
+                // file, not the template (unit-activation/Instance with its
+                // own unit file).
+                let units: Vec<String> = units
+                    .into_iter()
+                    .filter(|unit| match template_instance_unit_file(template, unit) {
+                        Some(file) => !unit_files.contains(file.as_str()),
+                        None => true,
+                    })
+                    .collect();
+                if !units.is_empty() {
+                    instances.insert(template.to_string(), units);
+                }
+            }
+            Err(warning) => log::warn!("{warning}"),
+        }
+    }
+    instances
+}
+
+pub(crate) struct InstanceListing {
+    pub success: bool,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Parses `systemctl list-units --plain --no-legend` output into the sorted
+/// running instances of `template`. Rows are re-filtered by exact prefix,
+/// non-empty instance and suffix, because glob metacharacters or escapes in
+/// unit names can make the pattern match more. `Err` carries the warning for
+/// a failed listing.
+pub(crate) fn template_instances_from_listing(
+    template: &str,
+    listing: &InstanceListing,
+) -> Result<Vec<String>, String> {
+    if !listing.success {
+        return Err(format!(
+            "template instance discovery failed for {template}: {}",
+            listing.stderr.trim()
+        ));
+    }
+    let Some((prefix, suffix)) = template_unit_parts(template) else {
+        return Ok(Vec::new());
+    };
+    let mut units: Vec<String> = listing
+        .stdout
+        .lines()
+        .filter_map(|line| {
+            let mut columns = line.split_whitespace().skip_while(|c| *c == "●");
+            let unit = columns.next()?;
+            let _load = columns.next()?;
+            let active = columns.next()?;
+            let instance = unit.strip_prefix(&prefix)?.strip_suffix(&suffix)?;
+            let running = matches!(active, "active" | "activating" | "reloading");
+            (running && !instance.is_empty()).then(|| unit.to_string())
+        })
+        .collect();
+    units.sort();
+    units.dedup();
     Ok(units)
 }
 
@@ -560,7 +681,72 @@ fn map_enabled_state(value: &str) -> EnabledState {
 
 #[cfg(test)]
 mod tests {
-    use super::{read_native_passive_units, Workload};
+    use super::{
+        read_native_passive_units, template_instances_from_listing, InstanceListing, Workload,
+    };
+
+    fn listing(stdout: &str) -> InstanceListing {
+        InstanceListing {
+            success: true,
+            stdout: stdout.to_string(),
+            stderr: String::new(),
+        }
+    }
+
+    #[test]
+    fn activating_oneshot_instance_counts_as_running() {
+        let out = listing(
+            "site-build@main.service loaded activating start start site-build@main\n",
+        );
+        assert_eq!(
+            template_instances_from_listing("site-build@.container", &out),
+            Ok(vec!["site-build@main.service".to_string()])
+        );
+    }
+
+    #[test]
+    fn inactive_instances_and_foreign_units_are_excluded() {
+        let out = listing(concat!(
+            "site-build@old.service loaded inactive dead site-build@old\n",
+            "site-build@b.service loaded active running b\n",
+            "site-build@a.service loaded reloading reload a\n",
+            "site-build@.service loaded active running template\n",
+            "site-builder@x.service loaded active running other\n",
+            "site-build@x.socket loaded active listening other\n",
+        ));
+        assert_eq!(
+            template_instances_from_listing("site-build@.container", &out),
+            Ok(vec![
+                "site-build@a.service".to_string(),
+                "site-build@b.service".to_string(),
+            ])
+        );
+    }
+
+    #[test]
+    fn escaped_instance_names_are_kept_verbatim() {
+        let out = listing("lan-network@feature\\x2dx.service loaded active exited lan\n");
+        assert_eq!(
+            template_instances_from_listing("lan@.network", &out),
+            Ok(vec!["lan-network@feature\\x2dx.service".to_string()])
+        );
+    }
+
+    #[test]
+    fn failed_listing_yields_a_warning_naming_the_template() {
+        let out = InstanceListing {
+            success: false,
+            stdout: String::new(),
+            stderr: "Failed to list units: Access denied\n".to_string(),
+        };
+        assert_eq!(
+            template_instances_from_listing("site-build@.container", &out),
+            Err(
+                "template instance discovery failed for site-build@.container: Failed to list units: Access denied"
+                    .to_string()
+            )
+        );
+    }
     use crate::core::types::{
         Boundaries, BoundaryScope, DesiredState, EnabledState, Invariant, QuadletType,
         RestartPolicy,

@@ -393,6 +393,7 @@ fn rollback_plan_only_executes_the_reachable_cli_helper() {
         &rev1,
         &quadlet_dir,
         false,
+        false,
         Some(status_path),
         true,
     )
@@ -564,6 +565,7 @@ fn representative_rollback_plan_and_execution_complete_within_sc003_budget() {
         &rev1,
         &quadlet_dir,
         false,
+        false,
         Some(status_path.clone()),
         true,
     )
@@ -572,6 +574,7 @@ fn representative_rollback_plan_and_execution_complete_within_sc003_budget() {
         repo_dir.to_str().expect("repo path"),
         &rev1,
         &quadlet_dir,
+        false,
         false,
         Some(status_path),
         false,

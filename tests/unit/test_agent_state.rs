@@ -19,6 +19,7 @@ fn agent_with_no_state_file_returns_uninitialized() {
     assert!(!path.exists(), "test precondition: state file must not exist");
 
     let config = AgentConfig {
+        restart_template_instances: false,
         quadlet_dir: PathBuf::from("/etc/containers/systemd"),
         audit_dir: None,
         state_file: Some(path.clone()),
@@ -66,6 +67,7 @@ fn agent_with_detached_state_returns_detached_exit_reason() {
     write_persisted_state(&path, &state).expect("write detached state");
 
     let config = AgentConfig {
+        restart_template_instances: false,
         quadlet_dir: PathBuf::from("/etc/containers/systemd"),
         audit_dir: None,
         state_file: Some(path.clone()),
@@ -90,6 +92,7 @@ fn agent_with_corrupt_state_returns_distinct_error() {
     std::fs::write(&path, "not valid json").expect("write corrupt state");
 
     let config = AgentConfig {
+        restart_template_instances: false,
         quadlet_dir: std::path::PathBuf::from("/etc/containers/systemd"),
         audit_dir: None,
         state_file: Some(path.clone()),

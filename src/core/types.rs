@@ -245,6 +245,10 @@ pub struct ObservedState {
     pub observed_revision_id: Option<String>,
     pub units: Vec<ObservedUnit>,
     pub workloads: Vec<Workload>,
+    /// Running instances of observed templates, keyed by template file name
+    /// (`site-build@.container` → `["site-build@main.service"]`). Volume
+    /// templates are never listed.
+    pub template_instances: BTreeMap<String, Vec<String>>,
     pub last_reconcile_id: Option<String>,
     pub host_info: Option<HostInfo>,
 }
@@ -761,6 +765,24 @@ pub struct DeterministicPlannedAction {
     pub reason: String,
     pub dependency_context: Vec<String>,
     pub semantic_diff: BTreeMap<String, String>,
+    /// Running instances of a template and what this plan does to them
+    /// (operator-output/Plan entry instances). Empty for non-templates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub template_instances: Vec<TemplateInstanceNote>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct TemplateInstanceNote {
+    pub unit: String,
+    pub disposition: TemplateInstanceDisposition,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TemplateInstanceDisposition {
+    KeepsOldDefinition,
+    Restart,
+    Stop,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -960,6 +982,10 @@ pub struct PlanEntry {
     pub unchanged: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<Vec<String>>,
+    /// Running template instances and their disposition (operator-output/Plan
+    /// entry instances). Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub instances: Vec<TemplateInstanceNote>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -49,6 +49,7 @@ fn observed_state(units: Vec<ObservedUnit>) -> ObservedState {
         observed_revision_id: None,
         units,
         workloads: Vec::new(),
+        template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: Some(HostInfo {
             hostname: "alpha".to_string(),
@@ -383,6 +384,7 @@ fn apply_output_events_follow_phase_and_plan_order() {
         scope_id: "host:alpha".to_string(),
         actions: vec![
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "alpha.service".to_string(),
                 classification: DeterministicActionClass::Update,
                 reason: "drift".to_string(),
@@ -395,6 +397,7 @@ fn apply_output_events_follow_phase_and_plan_order() {
                 .collect(),
             },
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "beta.service".to_string(),
                 classification: DeterministicActionClass::Restart,
                 reason: "dependency changed".to_string(),
@@ -402,6 +405,7 @@ fn apply_output_events_follow_phase_and_plan_order() {
                 semantic_diff: Default::default(),
             },
             DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "gamma.service".to_string(),
                 classification: DeterministicActionClass::NoOp,
                 reason: "no change".to_string(),
@@ -488,6 +492,7 @@ fn apply_output_uses_recovered_terminal_vocabulary_for_recovery_actions() {
         last_applied_requested_ref: None,
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
+            template_instances: Vec::new(),
             object_id: "alpha.service".to_string(),
             classification: DeterministicActionClass::Recover,
             reason: "runtime reconciliation required: unit not active: failed".to_string(),
@@ -920,4 +925,26 @@ fn alias_normalisation_does_not_misroute_failures_to_socket_dropins() {
 
     assert_eq!(normalized.len(), 1);
     assert_eq!(normalized[0].target, "traefik.container");
+}
+
+#[test]
+fn desired_template_without_instances_is_not_verified_and_converges() {
+    let desired = desired_state(vec![
+        workload("site-build@", QuadletType::Container, "site-build@.container"),
+        workload("backup@", QuadletType::Timer, "backup@.timer"),
+        workload("alpha", QuadletType::Container, "alpha.container"),
+    ]);
+    let observed = observed_state(vec![ObservedUnit {
+        unit_name: "alpha.service".to_string(),
+        active_state: UnitActiveState::Active,
+        enabled_state: EnabledState::Enabled,
+    }]);
+
+    let results = verify_state(&desired, &observed);
+    let targets: Vec<&str> = results.iter().map(|r| r.target.as_str()).collect();
+    assert_eq!(targets, vec!["alpha.service"]);
+
+    let history = vec![build_retry_observation(1, &results)];
+    let convergence = evaluate_convergence(&desired, &observed, &history, 3);
+    assert_eq!(convergence.status, ConvergenceStatus::Success);
 }

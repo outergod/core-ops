@@ -144,6 +144,7 @@ fn result_output_rendering_preserves_outcome_and_object_order() {
         scope_id: "host:alpha".to_string(),
         actions: vec![
             core_ops::core::types::DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "alpha.container".to_string(),
                 classification: core_ops::core::types::DeterministicActionClass::Create,
                 reason: "object missing from actual state".to_string(),
@@ -151,6 +152,7 @@ fn result_output_rendering_preserves_outcome_and_object_order() {
                 semantic_diff: Default::default(),
             },
             core_ops::core::types::DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "beta.container".to_string(),
                 classification: core_ops::core::types::DeterministicActionClass::NoOp,
                 reason: "desired, last applied, and actual state already match".to_string(),

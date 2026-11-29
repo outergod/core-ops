@@ -13,7 +13,7 @@ use serde::Serialize;
 /// Files outside the shipped directories that a shipped binary embeds at
 /// compile time. `tests/unit/test_release_governance.rs` scans `src/` for
 /// `include_bytes!`/`include_str!` and fails if a target is missing here.
-pub const EMBEDDED_SHIPPED_INPUTS: &[&str] = &["specs/016-source-repository-layout/skill/SKILL.md"];
+pub const EMBEDDED_SHIPPED_INPUTS: &[&str] = &["skill/core-ops-source-repo/SKILL.md"];
 
 const SHIPPED_FILES: &[&str] = &[
     "build.rs",

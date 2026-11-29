@@ -74,6 +74,7 @@ fn reconcile_recovers_after_reboot() {
     fs::create_dir_all(&host_quadlets).expect("host quadlets");
 
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| load_desired_state(repo.to_str().unwrap(), &rev).map_err(map_io_error),
         read_observed: &|desired| {
             read_observed_state(&host_quadlets, Some(desired), None).map_err(map_io_error)
@@ -124,6 +125,7 @@ fn apply_persists_status_snapshot_across_repeat_runs() {
         ),
         &host_quadlets,
         true,
+        false,
     )
     .expect("first apply");
     assert_eq!(first.result.run.summary, "converged");
@@ -142,6 +144,7 @@ fn apply_persists_status_snapshot_across_repeat_runs() {
         ),
         &host_quadlets,
         true,
+        false,
     )
     .expect("second apply");
     assert_eq!(second.result.run.summary, "converged");

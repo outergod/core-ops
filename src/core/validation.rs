@@ -5,9 +5,10 @@ use crate::core::errors::{ValidationError, ValidationErrorKind};
 use crate::core::types::{
     ApplyOutputView, ArtifactSource, Boundaries, BoundaryScope, DesiredState, DropInSource,
     ExplainOutputView, HostDeclaration, Invariant, MountDeclaration, MountDependency,
-    PathDependencyMode, PlanEntry, PlanOutputView, PreparedTargetPath, ResultOutputView,
-    ServiceCatalog, UnitDependencyMode, Workload,
+    PathDependencyMode, PlanEntry, PlanOutputView, PreparedTargetPath, QuadletType,
+    ResultOutputView, ServiceCatalog, UnitDependencyMode, Workload,
 };
+use crate::core::unit::systemd_unit_for_quadlet_file;
 
 pub fn validate_desired_state(desired: &DesiredState) -> Result<(), ValidationError> {
     validate_invariants(&desired.invariants)?;
@@ -522,12 +523,34 @@ fn validate_boundaries(boundaries: &Boundaries) -> Result<(), ValidationError> {
 
 fn validate_workloads(workloads: &[Workload]) -> Result<(), ValidationError> {
     let mut unit_names = HashSet::new();
+    let mut runtime_units: HashMap<String, &str> = HashMap::new();
 
     for workload in workloads {
         if !unit_names.insert(workload.systemd_unit_name.clone()) {
             return Err(ValidationError::new(
                 ValidationErrorKind::DuplicateUnitName,
                 format!("duplicate unit name: {}", workload.systemd_unit_name),
+            ));
+        }
+        if matches!(
+            workload.quadlet_type,
+            QuadletType::ConfigFile | QuadletType::SocketDropIn
+        ) {
+            continue;
+        }
+        // Distinct files can still share a runtime unit (`data.volume` and
+        // `data-volume.container` both become `data-volume.service`).
+        let runtime_unit = systemd_unit_for_quadlet_file(&workload.systemd_unit_name);
+        if let Some(other) = runtime_units.insert(runtime_unit.clone(), &workload.systemd_unit_name)
+        {
+            let mut names = [other, workload.systemd_unit_name.as_str()];
+            names.sort();
+            return Err(ValidationError::new(
+                ValidationErrorKind::DuplicateUnitName,
+                format!(
+                    "runtime unit conflict: {runtime_unit} ({}, {})",
+                    names[0], names[1]
+                ),
             ));
         }
     }

@@ -192,6 +192,7 @@ fn public_output_types_preserve_stable_identity_and_schema_shape() {
         display_id: "service/alpha.service".to_string(),
     };
     let entry = PlanEntry {
+        instances: Vec::new(),
         object: object.clone(),
         action: PlanEntryAction::Update,
         causes: vec![Cause {

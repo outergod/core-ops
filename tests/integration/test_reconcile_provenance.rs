@@ -144,6 +144,7 @@ fn failed_reconciliation_preserves_last_applied_revision_and_desired_state_field
         ),
         &host_quadlets,
         true,
+        false,
     )
     .expect("first apply");
     assert_eq!(first.result.run.summary, "converged");
@@ -160,6 +161,7 @@ fn failed_reconciliation_preserves_last_applied_revision_and_desired_state_field
         ),
         &host_quadlets,
         true,
+        false,
     )
     .expect("second apply");
     assert_eq!(
@@ -230,6 +232,7 @@ fn desired_state_provenance_remains_host_scoped() {
         ),
         &host_quadlets,
         true,
+        false,
     )
     .expect("apply");
     assert_eq!(result.result.run.summary, "converged");
@@ -293,6 +296,7 @@ fn deterministic_apply_persists_convergence_state_next_to_status_snapshot() {
         ),
         &host_quadlets,
         true,
+        false,
     )
     .expect("apply");
     assert_eq!(output.result.run.summary, "converged");
@@ -371,6 +375,7 @@ fn apply_report_uses_retained_baseline_for_unchanged_reruns() {
         ),
         &host_quadlets,
         true,
+        false,
     )
     .expect("first apply");
     assert_eq!(first.result.run.summary, "converged");
@@ -383,6 +388,7 @@ fn apply_report_uses_retained_baseline_for_unchanged_reruns() {
         ),
         &host_quadlets,
         true,
+        false,
     )
     .expect("second apply");
 
@@ -415,6 +421,7 @@ fn explain_output_supports_single_object_inspection_with_mount_metadata() {
         scope_id: "host:alpha".to_string(),
         actions: vec![
             core_ops::core::types::DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "var-lib-demo.mount".to_string(),
                 classification: core_ops::core::types::DeterministicActionClass::Recover,
                 reason: "runtime reconciliation required: unit not active: failed".to_string(),
@@ -422,6 +429,7 @@ fn explain_output_supports_single_object_inspection_with_mount_metadata() {
                 semantic_diff: Default::default(),
             },
             core_ops::core::types::DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "var-lib-demo.automount".to_string(),
                 classification: core_ops::core::types::DeterministicActionClass::NoOp,
                 reason: "desired, last applied, and actual state already match".to_string(),
@@ -490,6 +498,7 @@ fn humane_explain_output_prioritizes_state_reason_intent_and_identity() {
         scope_id: "host:core-ops-uat".to_string(),
         actions: vec![
             core_ops::core::types::DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "etc-caddy-Caddyfile.config".to_string(),
                 classification: core_ops::core::types::DeterministicActionClass::NoOp,
                 reason: "declarative state matches desired state".to_string(),
@@ -497,6 +506,7 @@ fn humane_explain_output_prioritizes_state_reason_intent_and_identity() {
                 semantic_diff: Default::default(),
             },
             core_ops::core::types::DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "frontend.network".to_string(),
                 classification: core_ops::core::types::DeterministicActionClass::NoOp,
                 reason: "declarative state matches desired state".to_string(),
@@ -504,6 +514,7 @@ fn humane_explain_output_prioritizes_state_reason_intent_and_identity() {
                 semantic_diff: Default::default(),
             },
             core_ops::core::types::DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "frontend-data.volume".to_string(),
                 classification: core_ops::core::types::DeterministicActionClass::NoOp,
                 reason: "declarative state matches desired state".to_string(),
@@ -511,6 +522,7 @@ fn humane_explain_output_prioritizes_state_reason_intent_and_identity() {
                 semantic_diff: Default::default(),
             },
             core_ops::core::types::DeterministicPlannedAction {
+                template_instances: Vec::new(),
                 object_id: "whoami.container".to_string(),
                 classification: core_ops::core::types::DeterministicActionClass::NoOp,
                 reason: "declarative state matches desired state".to_string(),

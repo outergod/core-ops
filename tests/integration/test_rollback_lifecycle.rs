@@ -169,6 +169,7 @@ fn rollback_from_converged_sets_detached_flag() {
         ),
         &quadlet_dir,
         false,
+        false,
     )
     .expect("initial apply");
 
@@ -202,6 +203,7 @@ fn rollback_from_converged_sets_detached_flag() {
         repo.to_str().unwrap(),
         &rev1,
         &quadlet_dir,
+        false,
         false,
         Some(state_path.clone()),
         false,
@@ -264,6 +266,7 @@ fn rollback_sets_detached_flag_even_when_already_detached() {
         ),
         &quadlet_dir,
         false,
+        false,
     )
     .expect("initial apply");
 
@@ -279,6 +282,7 @@ fn rollback_sets_detached_flag_even_when_already_detached() {
             Some(state_path.clone()),
         ),
         &quadlet_dir,
+        false,
         false,
     )
     .expect("apply rev1");
@@ -299,6 +303,7 @@ fn rollback_sets_detached_flag_even_when_already_detached() {
         repo.to_str().unwrap(),
         &rev2,
         &quadlet_dir,
+        false,
         false,
         Some(state_path.clone()),
         false,

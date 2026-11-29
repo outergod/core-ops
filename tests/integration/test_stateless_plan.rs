@@ -313,3 +313,30 @@ fn stateless_plan_honors_explicit_audit_dir() {
         "stateless plan with --audit-dir must write at least one audit record"
     );
 }
+
+#[test]
+fn stateless_plan_rejects_artifacts_sharing_a_runtime_unit() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    write_minimal_layout(tmp.path());
+    let services = tmp.path().join("services/alpha/quadlet");
+    std::fs::write(services.join("data.volume"), "[Volume]\n").expect("volume");
+    std::fs::write(
+        services.join("data-volume.container"),
+        "[Container]\nImage=alpine\n",
+    )
+    .expect("container");
+    let qdir = quadlet_dir();
+    let output = run_plan(tmp.path(), "example", &qdir);
+    assert_eq!(output.status.code(), Some(1));
+    // miette wraps long messages with `│` gutters; compare without them.
+    let stderr: String = String::from_utf8_lossy(&output.stderr)
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '│')
+        .collect();
+    assert!(
+        stderr.contains(
+            "validationerror:runtimeunitconflict:data-volume.service(data-volume.container,data.volume)"
+        ),
+        "stderr: {stderr}"
+    );
+}

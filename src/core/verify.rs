@@ -3,7 +3,7 @@ use crate::core::types::{
     ConvergenceStatus, DesiredState, DeterministicConvergenceRecord, MountDeclaration,
     ObservedState, QuadletType, UnitActiveState, VerificationResult, VerificationStatus, Workload,
 };
-use crate::core::unit::systemd_unit_for_quadlet_file;
+use crate::core::unit::{is_template_unit_file, systemd_unit_for_quadlet_file};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -30,7 +30,7 @@ pub fn verify_state(desired: &DesiredState, observed: &ObservedState) -> Vec<Ver
             !matches!(
                 workload.quadlet_type,
                 QuadletType::SocketDropIn | QuadletType::ConfigFile
-            )
+            ) && !is_template_unit_file(&workload.systemd_unit_name)
         })
         .map(|workload| {
             verify_workload(

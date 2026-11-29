@@ -1,0 +1,309 @@
+scenario_id: accepted-template-quadlet-lifecycle
+title: Template quadlets are written but never activated, and their running instances follow template changes
+description: A `Type=oneshot` container template wired to a volume template is installed, started externally as `site-build@main.service`, then changed twice, affected by a config change and finally removed. core-ops never starts, stops or queries the template units, keeps the running instance by default, restarts it only with `--restart-instances`, and stops it before the template is removed.
+scenario_classes:
+  - convergence
+  - upgrade_transition
+source: accepted
+behavioral_claim: core-ops writes template quadlets and reloads systemd without starting or verifying the template unit. A running instance keeps its old definition across a template change unless `--restart-instances` is given, in which case apply queues one restart without waiting for the oneshot instance to finish. When the template is removed, the instance is stopped first, and volume template instances are left alone.
+rationale: Live-host proof for the support-template-quadlets change (unit-activation template requirements, reconciliation deferred activation, operator-output instance lines). Quadlet template naming (`cache-volume@.service`) and `systemctl list-units` instance discovery cannot be checked by cargo test.
+environment:
+  profile: single-blessed-vm
+fixtures:
+  repo_fixture: tests/fixtures/verification/repos/template-quadlet-history
+  revision_under_test: template-v5
+  repository_evolution:
+    history_fixture: tests/fixtures/verification/repos/template-quadlet-history
+    revisions:
+      - template-v1
+      - template-v2
+      - template-v3
+      - template-v4
+      - template-v5
+    states:
+      - valid
+      - valid
+      - valid
+      - valid
+      - valid
+    transition_expectations:
+      - templates install and converge without any template or instance unit being started
+      - an externally started instance survives an unrelated re-apply
+      - a template change keeps the running instance on its old definition by default
+      - a template change with --restart-instances queues one instance restart and does not block on the oneshot
+      - a config-only change with --restart-instances restarts the instance once
+      - removing the templates stops the container instance first and leaves the volume instance alone
+steps:
+  - step_id: boot
+    step_type: boot
+    target: guest
+
+  # (a) install the templates; nothing template-shaped is started
+  - step_id: init-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: template-v1
+  - step_id: apply-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: v1-host-state
+    step_type: guest_command
+    target: guest
+    command: 'systemctl is-active site-fetch.service && test -e /etc/containers/systemd/site-build@.container && test -e /etc/containers/systemd/cache@.volume && test -z "$(systemctl list-units --all --plain --no-legend "site-build@*" "cache-volume@*")"'
+
+  # (b) something else starts an instance
+  - step_id: start-instance
+    step_type: guest_command
+    target: guest
+    command: 'sudo systemctl start --no-block site-build@main.service'
+  - step_id: wait-instance-running
+    step_type: guest_command
+    target: guest
+    command: 'ok=1; for i in $(seq 1 60); do if test "$(systemctl is-active site-build@main.service)" = activating && test "$(sudo podman container inspect -f "{{.State.Running}}" site-build-main 2>/dev/null)" = true; then ok=0; break; fi; sleep 2; done; systemctl show -p ActiveState -p SubState -p InvocationID site-build@main.service; test $ok -eq 0 && systemctl is-active cache-volume@main.service && sudo podman volume exists systemd-cache-main && sudo podman container inspect -f "{{range .Config.Env}}{{println .}}{{end}}" site-build-main | grep -qx TEMPLATE_REVISION=1 && test "$(sudo cat /var/lib/containers/storage/volumes/systemd-cache-main/_data/starts | wc -l)" -eq 1 && systemctl show -p InvocationID --value site-build@main.service > /var/tmp/template-quadlet-invocation'
+
+  # (c) an unrelated plan/apply leaves the instance alone
+  - step_id: plan-v1-again
+    step_type: coreops_action
+    target: guest
+    action:
+      action: plan
+      host: test-vm
+      mode: humane
+  - step_id: apply-v1-again
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: v1-instance-untouched
+    step_type: guest_command
+    target: guest
+    command: 'test "$(systemctl is-active site-build@main.service)" = activating && test "$(systemctl show -p InvocationID --value site-build@main.service)" = "$(cat /var/tmp/template-quadlet-invocation)"'
+
+  # (d) template change without the flag: the instance keeps the old definition
+  - step_id: init-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: template-v2
+      force: true
+  - step_id: plan-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: plan
+      host: test-vm
+      mode: humane
+  - step_id: apply-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: v2-instance-kept
+    step_type: guest_command
+    target: guest
+    command: 'test "$(systemctl is-active site-build@main.service)" = activating && test "$(systemctl show -p InvocationID --value site-build@main.service)" = "$(cat /var/tmp/template-quadlet-invocation)" && sudo podman container inspect -f "{{range .Config.Env}}{{println .}}{{end}}" site-build-main | grep -qx TEMPLATE_REVISION=1'
+
+  # (e) template change with --restart-instances
+  - step_id: init-v3
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: template-v3
+      force: true
+  - step_id: plan-v3-restart-instances
+    step_type: guest_command
+    target: guest
+    command: 'B=$(ls /var/tmp/core-ops-verify/*/bin/core-ops | head -n1); sudo "$B" plan --host test-vm --restart-instances && test "$(systemctl show -p InvocationID --value site-build@main.service)" = "$(cat /var/tmp/template-quadlet-invocation)"'
+  - step_id: apply-v3-restart-instances
+    step_type: guest_command
+    target: guest
+    command: 'B=$(ls /var/tmp/core-ops-verify/*/bin/core-ops | head -n1); sudo "$B" apply --host test-vm --restart-instances'
+  - step_id: v3-instance-restarted
+    step_type: guest_command
+    target: guest
+    command: 'old=$(cat /var/tmp/template-quadlet-invocation); ok=1; for i in $(seq 1 60); do if test "$(systemctl show -p InvocationID --value site-build@main.service)" != "$old" && test "$(systemctl is-active site-build@main.service)" = activating && sudo podman container inspect -f "{{range .Config.Env}}{{println .}}{{end}}" site-build-main 2>/dev/null | grep -qx TEMPLATE_REVISION=3; then ok=0; break; fi; sleep 2; done; systemctl show -p ActiveState -p SubState -p InvocationID site-build@main.service; test $ok -eq 0 && systemctl show -p InvocationID --value site-build@main.service > /var/tmp/template-quadlet-invocation'
+
+  # (f) config-only change with --restart-instances
+  - step_id: init-v4
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: template-v4
+      force: true
+  - step_id: plan-v4
+    step_type: coreops_action
+    target: guest
+    action:
+      action: plan
+      host: test-vm
+      mode: humane
+  - step_id: apply-v4-restart-instances
+    step_type: guest_command
+    target: guest
+    command: 'sudo cat /var/lib/containers/storage/volumes/systemd-cache-main/_data/starts | wc -l > /var/tmp/template-quadlet-starts; B=$(ls /var/tmp/core-ops-verify/*/bin/core-ops | head -n1); sudo "$B" apply --host test-vm --restart-instances'
+  - step_id: v4-instance-restarted-once
+    step_type: guest_command
+    target: guest
+    command: 'old=$(cat /var/tmp/template-quadlet-invocation); ok=1; for i in $(seq 1 60); do if test "$(systemctl show -p InvocationID --value site-build@main.service)" != "$old" && test "$(systemctl is-active site-build@main.service)" = activating && sudo podman container inspect -f "{{range .Config.Env}}{{println .}}{{end}}" site-build-main 2>/dev/null | grep -qx BUILD_ENV_REVISION=2; then ok=0; break; fi; sleep 2; done; sleep 5; before=$(cat /var/tmp/template-quadlet-starts); after=$(sudo cat /var/lib/containers/storage/volumes/systemd-cache-main/_data/starts | wc -l); echo "starts before=$before after=$after"; test $ok -eq 0 && test "$after" -eq $((before + 1))'
+
+  # (g) removal stops the container instance and leaves the volume instance
+  - step_id: init-v5
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: template-v5
+      force: true
+  - step_id: plan-v5
+    step_type: guest_command
+    target: guest
+    command: 'B=$(ls /var/tmp/core-ops-verify/*/bin/core-ops | head -n1); out=$(sudo "$B" plan --host test-vm); rc=$?; printf "%s\n" "$out"; test $rc -eq 0 && ! printf "%s\n" "$out" | grep -qF "cache-volume@"'
+  - step_id: apply-v5
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: v5-host-state
+    step_type: guest_command
+    target: guest
+    command: 'state=$(systemctl is-active site-build@main.service); echo "site-build@main.service=$state"; test "$state" != active && test "$state" != activating && systemctl is-active cache-volume@main.service && sudo podman volume exists systemd-cache-main && test ! -e /etc/containers/systemd/site-build@.container && test ! -e /etc/containers/systemd/cache@.volume && systemctl is-active site-fetch.service'
+  - step_id: final-plan
+    step_type: guest_command
+    target: guest
+    command: 'B=$(ls /var/tmp/core-ops-verify/*/bin/core-ops | head -n1); out=$(sudo "$B" plan --host test-vm); rc=$?; printf "%s\n" "$out"; test $rc -eq 0 && printf "%s\n" "$out" | grep -v "^$" | tail -n1 | grep -Eqx "[0-9]+ unchanged"'
+assertions:
+  - assertion_id: init-v1-succeeded
+    assertion_type: step_exit_code_is
+    target: init-v1
+    expected_state: "0"
+    failure_message: Init of template-v1 did not exit successfully.
+  - assertion_id: apply-v1-converged
+    assertion_type: step_stdout_contains
+    target: apply-v1
+    expected_state: "Outcome: converged"
+    failure_message: Installing the templates did not converge.
+  - assertion_id: v1-no-template-activation
+    assertion_type: step_exit_code_is
+    target: v1-host-state
+    expected_state: "0"
+    failure_message: After installing the templates, site-fetch.service was not active, a template file was missing, or a site-build@ / cache-volume@ unit had been started.
+  - assertion_id: instance-running
+    assertion_type: step_exit_code_is
+    target: wait-instance-running
+    expected_state: "0"
+    failure_message: site-build@main.service did not reach activating with a running container, its cache-volume@main.service / systemd-cache-main dependency was missing, or it did not run TEMPLATE_REVISION=1.
+  - assertion_id: plan-v1-again-succeeded
+    assertion_type: step_exit_code_is
+    target: plan-v1-again
+    expected_state: "0"
+    failure_message: Plan with a running template instance did not exit successfully.
+  - assertion_id: apply-v1-again-converged
+    assertion_type: step_stdout_contains
+    target: apply-v1-again
+    expected_state: "Outcome: converged"
+    failure_message: Re-apply with a running template instance did not converge.
+  - assertion_id: v1-instance-untouched
+    assertion_type: step_exit_code_is
+    target: v1-instance-untouched
+    expected_state: "0"
+    failure_message: An unrelated re-apply restarted or stopped site-build@main.service.
+  - assertion_id: plan-v2-keeps-old-definition
+    assertion_type: step_stdout_contains
+    target: plan-v2
+    expected_state: "instance site-build@main.service keeps the old definition until its next start"
+    failure_message: Plan for a changed template did not report that the running instance keeps the old definition.
+  - assertion_id: apply-v2-converged
+    assertion_type: step_stdout_contains
+    target: apply-v2
+    expected_state: "Outcome: converged"
+    failure_message: Applying the changed template did not converge.
+  - assertion_id: v2-instance-kept
+    assertion_type: step_exit_code_is
+    target: v2-instance-kept
+    expected_state: "0"
+    failure_message: Without --restart-instances, apply restarted site-build@main.service or the instance no longer ran TEMPLATE_REVISION=1.
+  - assertion_id: plan-v3-will-be-restarted
+    assertion_type: step_stdout_contains
+    target: plan-v3-restart-instances
+    expected_state: "instance site-build@main.service will be restarted"
+    failure_message: plan --restart-instances did not preview the instance restart.
+  - assertion_id: plan-v3-did-not-restart
+    assertion_type: step_exit_code_is
+    target: plan-v3-restart-instances
+    expected_state: "0"
+    failure_message: plan --restart-instances failed or restarted the instance.
+  - assertion_id: apply-v3-converged
+    assertion_type: step_stdout_contains
+    target: apply-v3-restart-instances
+    expected_state: "Outcome: converged"
+    failure_message: apply --restart-instances did not converge.
+  - assertion_id: apply-v3-does-not-block
+    assertion_type: step_duration_within_ms
+    target: apply-v3-restart-instances
+    expected_state: "120000"
+    failure_message: apply --restart-instances waited for the oneshot instance instead of queuing its restart.
+  - assertion_id: v3-instance-restarted
+    assertion_type: step_exit_code_is
+    target: v3-instance-restarted
+    expected_state: "0"
+    failure_message: After apply --restart-instances, site-build@main.service did not get a new InvocationID running TEMPLATE_REVISION=3.
+  - assertion_id: plan-v4-keeps-old-definition
+    assertion_type: step_stdout_contains
+    target: plan-v4
+    expected_state: "instance site-build@main.service keeps the old definition until its next start"
+    failure_message: Plan for a config change referenced by the unchanged template did not report the running instance.
+  - assertion_id: apply-v4-converged
+    assertion_type: step_stdout_contains
+    target: apply-v4-restart-instances
+    expected_state: "Outcome: converged"
+    failure_message: Config-only apply --restart-instances did not converge.
+  - assertion_id: v4-instance-restarted-once
+    assertion_type: step_exit_code_is
+    target: v4-instance-restarted-once
+    expected_state: "0"
+    failure_message: After the config-only apply --restart-instances, site-build@main.service was not restarted exactly once onto BUILD_ENV_REVISION=2.
+  - assertion_id: plan-v5-will-be-stopped
+    assertion_type: step_stdout_contains
+    target: plan-v5
+    expected_state: "instance site-build@main.service will be stopped"
+    failure_message: Plan for the removed template did not report that the running instance will be stopped.
+  - assertion_id: plan-v5-no-volume-instance
+    assertion_type: step_exit_code_is
+    target: plan-v5
+    expected_state: "0"
+    failure_message: Plan for the removed templates failed or listed an instance of cache@.volume.
+  - assertion_id: apply-v5-converged
+    assertion_type: step_stdout_contains
+    target: apply-v5
+    expected_state: "Outcome: converged"
+    failure_message: Removing the templates did not converge.
+  - assertion_id: v5-host-state
+    assertion_type: step_exit_code_is
+    target: v5-host-state
+    expected_state: "0"
+    failure_message: After removal, site-build@main.service was still running, cache-volume@main.service or systemd-cache-main was gone, a template file remained, or site-fetch.service was not active.
+  - assertion_id: final-plan-no-changes
+    assertion_type: step_exit_code_is
+    target: final-plan
+    expected_state: "0"
+    failure_message: The final plan after removal did not exit 0 with only unchanged objects.

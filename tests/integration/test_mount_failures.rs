@@ -57,10 +57,12 @@ fn invalid_mount_is_reported_as_blocked() {
             enabled_state: EnabledState::Enabled,
         }],
         workloads: desired.workloads.clone(),
+        template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
     };
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| Ok(desired.clone()),
         read_observed: &|_| Ok(observed.clone()),
         apply_plan: &|_, _| Ok(()),
@@ -87,6 +89,7 @@ fn recovery_after_mount_becomes_reachable_converges() {
             enabled_state: EnabledState::Enabled,
         }],
         workloads: desired.workloads.clone(),
+        template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
     };
@@ -108,6 +111,7 @@ fn recovery_after_mount_becomes_reachable_converges() {
 
     let calls = Cell::new(0usize);
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| Ok(desired.clone()),
         read_observed: &|_| {
             calls.set(calls.get() + 1);

@@ -60,6 +60,7 @@ fn plan_orders_volume_before_container_before_socket() {
 
     let repo_str = tmp.path().to_str().expect("utf-8 path");
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| load_desired_state(repo_str, &rev).map_err(map_io_error),
         read_observed: &|desired| {
             read_observed_state(&host_quadlets, Some(desired), Some("obs".to_string()))

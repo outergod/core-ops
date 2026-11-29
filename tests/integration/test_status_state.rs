@@ -259,6 +259,7 @@ fn apply_creates_state_snapshot_on_first_run_from_implicit_path() {
         ),
         &host_quadlets,
         false,
+        false,
     )
     .expect("apply");
 
@@ -288,6 +289,7 @@ fn plan_does_not_create_state_snapshot_from_implicit_path() {
     fs::create_dir_all(&host_quadlets).expect("host quadlets");
 
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| load_desired_state(repo.to_str().unwrap(), &rev).map_err(map_io_error),
         read_observed: &|desired| {
             read_observed_state(&host_quadlets, Some(desired), Some("obs".to_string()))
@@ -325,7 +327,7 @@ fn apply_can_explicitly_opt_out_of_state_persistence() {
     let host_quadlets = temp.join("host_quadlets");
     fs::create_dir_all(&host_quadlets).expect("host quadlets");
 
-    let output = apply_with_report(&core_ops::cli::apply::ApplyTarget::initd(repo.to_str().unwrap(), &rev, None), &host_quadlets, false)
+    let output = apply_with_report(&core_ops::cli::apply::ApplyTarget::initd(repo.to_str().unwrap(), &rev, None), &host_quadlets, false, false)
         .expect("apply");
 
     assert!(!state_path.exists());

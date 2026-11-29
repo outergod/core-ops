@@ -104,6 +104,7 @@ fn reconcile_apply_supports_socket_and_volume_quadlets() {
     let _systemd_guard = EnvGuard::set(SYSTEMD_UNIT_DIR_ENV, &systemd_units);
 
     let deps = ReconcileDependencies {
+        restart_template_instances: false,
         load_desired: &|| load_desired_state(repo.to_str().unwrap(), &rev).map_err(map_io_error),
         read_observed: &|desired| {
             read_observed_state(&host_quadlets, Some(desired), Some("obs".to_string()))
@@ -161,4 +162,125 @@ impl Drop for EnvGuard {
             None => std::env::remove_var(&self.key),
         }
     }
+}
+
+// ---- Template stems by unit kind (source-layout) ----
+
+fn template_repo(files: &[(&str, &str)]) -> (tempfile::TempDir, String) {
+    use crate::integration::source_repo_support::{materialize_skeleton, write_host_yaml};
+    let (tmp, services, hosts) = materialize_skeleton();
+    for (rel, contents) in files {
+        let path = services.join("build").join(rel);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(&path, contents).expect("write");
+    }
+    write_host_yaml(&hosts, "example-host", &["build"]);
+    let rev = git_init_commit(tmp.path());
+    (tmp, rev)
+}
+
+fn load_template_repo(
+    files: &[(&str, &str)],
+) -> Result<core_ops::core::types::DesiredState, core_ops::io::repo::RepoError> {
+    use crate::integration::source_repo_support::load_with_host;
+    let (tmp, rev) = template_repo(files);
+    load_with_host(tmp.path(), &rev, "example-host")
+}
+
+#[test]
+fn template_container_loads_with_merged_dropin() {
+    let state = load_template_repo(&[
+        ("quadlet/site-build@.container", "[Container]\nImage=alpine\n"),
+        (
+            "quadlet/site-build@.container.d/10-env.conf",
+            "[Container]\nEnvironment=STAGE=ci\n",
+        ),
+    ])
+    .expect("template container loads");
+    let workload = state
+        .workloads
+        .iter()
+        .find(|w| w.systemd_unit_name == "site-build@.container")
+        .expect("template workload present");
+    assert!(
+        workload.quadlet_contents.contains("Environment=STAGE=ci"),
+        "drop-in merged: {}",
+        workload.quadlet_contents
+    );
+}
+
+#[test]
+fn template_timer_volume_and_container_instance_file_load() {
+    let state = load_template_repo(&[
+        ("systemd/backup@.timer", "[Timer]\nOnCalendar=daily\n"),
+        ("quadlet/cache@.volume", "[Volume]\n"),
+        ("quadlet/site-build@main.container", "[Container]\nImage=alpine\n"),
+    ])
+    .expect("templates load");
+    let names: Vec<&str> = state
+        .workloads
+        .iter()
+        .map(|w| w.systemd_unit_name.as_str())
+        .collect();
+    for expected in ["backup@.timer", "cache@.volume", "site-build@main.container"] {
+        assert!(names.contains(&expected), "{expected} missing from {names:?}");
+    }
+}
+
+#[test]
+fn template_pod_is_rejected() {
+    let err = load_template_repo(&[("quadlet/grp@.pod", "[Pod]\n")])
+        .expect_err("template pod rejected");
+    let message = err.to_string();
+    assert!(
+        message.starts_with("template unit not supported: ")
+            && message.ends_with("/quadlet/grp@.pod"),
+        "unexpected error: {message}"
+    );
+}
+
+#[test]
+fn template_mount_is_rejected() {
+    let err = load_template_repo(&[("systemd/data@.mount", "[Mount]\nWhat=x\nWhere=/x\n")])
+        .expect_err("template mount rejected");
+    assert!(
+        err.to_string().starts_with("template unit not supported: "),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn volume_instance_file_is_rejected() {
+    let err = load_template_repo(&[("quadlet/cache@main.volume", "[Volume]\n")])
+        .expect_err("volume instance file rejected");
+    let message = err.to_string();
+    assert!(
+        message.starts_with("template instance file not supported: ")
+            && message.ends_with("/quadlet/cache@main.volume"),
+        "unexpected error: {message}"
+    );
+}
+
+#[test]
+fn host_overlay_dropin_for_template_pod_is_rejected() {
+    use crate::integration::source_repo_support::{
+        load_with_host, materialize_skeleton, write_host_yaml,
+    };
+    let (tmp, services, hosts) = materialize_skeleton();
+    fs::create_dir_all(services.join("build/quadlet")).expect("mkdir");
+    fs::write(
+        services.join("build/quadlet/site.container"),
+        "[Container]\nImage=alpine\n",
+    )
+    .expect("write");
+    write_host_yaml(&hosts, "example-host", &["build"]);
+    let overlay = hosts.join("example-host/build/quadlet/grp@.pod.d");
+    fs::create_dir_all(&overlay).expect("mkdir overlay");
+    fs::write(overlay.join("10.conf"), "[Pod]\n").expect("write");
+    let rev = git_init_commit(tmp.path());
+    let err = load_with_host(tmp.path(), &rev, "example-host").expect_err("rejected");
+    assert!(
+        err.to_string().starts_with("template unit not supported: "),
+        "unexpected error: {err}"
+    );
 }

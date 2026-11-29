@@ -86,7 +86,7 @@ fn embedded_skill_document_is_a_shipped_input() {
     let base = head(repo.path());
     write_file(
         repo.path(),
-        "specs/016-source-repository-layout/skill/SKILL.md",
+        "skill/core-ops-source-repo/SKILL.md",
         "# Skill\n",
     );
 
@@ -96,7 +96,7 @@ fn embedded_skill_document_is_a_shipped_input() {
     assert_eq!(failure_rules(&parsed), ["shipped_input_without_release"]);
     assert_eq!(
         parsed["shipped_inputs"],
-        serde_json::json!(["specs/016-source-repository-layout/skill/SKILL.md"])
+        serde_json::json!(["skill/core-ops-source-repo/SKILL.md"])
     );
 }
 

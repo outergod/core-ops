@@ -38,6 +38,7 @@ mod test_stateless_authoring;
 mod test_stateless_explain;
 mod test_stateless_plan;
 mod test_systemd_units;
+mod test_template_units;
 mod test_unit_lifecycle;
 mod test_validation_fail;
 mod test_verification;
