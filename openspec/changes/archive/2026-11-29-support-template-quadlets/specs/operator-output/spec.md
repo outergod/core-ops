@@ -30,6 +30,10 @@ A template's `update` or `delete` entry, or its `no_op` entry when a config file
 - **WHEN** the same host is planned with `plan --json --restart-instances`
 - **THEN** the instance's `disposition` is `restart`
 
+#### Scenario: Rollback preview
+- **WHEN** `apply --rollback-to <rev> --rollback-plan-only --restart-instances` previews a rollback that changes `site-build@.container` while `site-build@main.service` runs
+- **THEN** the preview's template entry carries the instance with `disposition` `restart`, in both the human and JSON reports
+
 #### Scenario: Delete
 - **WHEN** `site-build@.container` is removed from desired state while `site-build@main.service` runs
 - **THEN** the template's `delete` entry has `instances` with `disposition` `stop` for `site-build@main.service`

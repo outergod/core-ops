@@ -7,11 +7,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::integration::env_lock::path_lock;
 use core_ops::cli::apply::{execute_rollback_with_report, rollback_with_report};
 use core_ops::cli::status::render_rollback_summary;
+use core_ops::core::evaluate::build_desired_snapshot_from_state;
 use core_ops::core::reconcile::reconcile_rollback;
 use core_ops::core::types::{
     DeterministicPersistedState, ManagedObjectKind, NormalizedManagedObject, NormalizedSnapshot,
     RetainedAppliedSnapshot, RollbackEligibility,
 };
+use core_ops::io::repo::load_desired_state;
 use core_ops::io::state::write_deterministic_state;
 
 fn object(
@@ -613,4 +615,145 @@ impl Drop for HostGuard {
             std::env::remove_var("CORE_OPS_HOST");
         }
     }
+}
+
+fn git(repo_dir: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo_dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@example.com")
+        .env("GIT_COMMITTER_NAME", "fixture")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.com")
+        .output()
+        .expect("git");
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+#[test]
+fn rollback_preview_reports_running_template_instances() {
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let previous_host = std::env::var_os("CORE_OPS_HOST");
+    std::env::set_var("CORE_OPS_HOST", "kadath");
+    let _host_guard = HostGuard {
+        previous: previous_host,
+    };
+    let root = temp_file("rollback_template").with_extension("");
+    let repo_dir = root.join("repo");
+    let state_dir = root.join("state");
+    let quadlet_dir = state_dir.join("host_quadlets");
+    fs::create_dir_all(repo_dir.join("services/build/quadlet")).expect("repo quadlet dir");
+    fs::create_dir_all(repo_dir.join("hosts/kadath")).expect("hosts dir");
+    fs::create_dir_all(&quadlet_dir).expect("host quadlets");
+    std::process::Command::new("git")
+        .args(["init", "-b", "main"])
+        .arg(&repo_dir)
+        .output()
+        .expect("git init");
+    fs::write(
+        repo_dir.join("hosts/kadath/host.yaml"),
+        "host: kadath\nservices:\n  - build\n",
+    )
+    .expect("host.yaml");
+    let template = |revision: &str| {
+        format!("[Container]\nImage=alpine\nEnvironment=TEMPLATE_REVISION={revision}\n")
+    };
+    let mut revisions = Vec::new();
+    for revision in ["1", "2"] {
+        fs::write(
+            repo_dir.join("services/build/quadlet/site-build@.container"),
+            template(revision),
+        )
+        .expect("template");
+        git(&repo_dir, &["add", "."]);
+        git(&repo_dir, &["commit", "-m", revision]);
+        revisions.push(git(&repo_dir, &["rev-parse", "HEAD"]));
+    }
+    // The host runs revision 2 with one running instance.
+    fs::write(quadlet_dir.join("site-build@.container"), template("2")).expect("host template");
+
+    let stub = state_dir.join("systemctl");
+    fs::write(
+        &stub,
+        concat!(
+            "#!/bin/sh\n",
+            "case \"$1\" in\n",
+            "  list-units) echo \"site-build@main.service loaded activating start start x\" ;;\n",
+            "  show)\n",
+            "    if [ \"$2\" = \"--property=Id,FragmentPath\" ]; then\n",
+            "      echo Id=site-build@main.service\n",
+            "      echo FragmentPath=/run/systemd/generator/site-build@.service\n",
+            "    else\n",
+            "      echo ActiveState=active\n",
+            "    fi ;;\n",
+            "esac\n",
+            "exit 0\n",
+        ),
+    )
+    .expect("systemctl stub");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let old_path = std::env::var("PATH").unwrap_or_default();
+    std::env::set_var("PATH", format!("{}:{}", state_dir.display(), old_path));
+    let _path_guard = PathGuard { previous: old_path };
+
+    let repo = repo_dir.to_str().expect("repo path");
+    let snapshot = |revision: &str| RetainedAppliedSnapshot {
+        revision_id: revision.to_string(),
+        scope_id: "host:kadath".to_string(),
+        requested_repository: None,
+        requested_ref: None,
+        snapshot: build_desired_snapshot_from_state(
+            &load_desired_state(repo, revision).expect("desired"),
+            "host:kadath",
+        ),
+        retained: true,
+    };
+    write_deterministic_state(
+        &state_dir.join("deterministic-state.json"),
+        &DeterministicPersistedState {
+            schema_version: 1,
+            current_scope: "host:kadath".to_string(),
+            retained_snapshots: vec![snapshot(&revisions[0]), snapshot(&revisions[1])],
+            latest_convergence: None,
+            latest_rollback_target: None,
+        },
+    )
+    .expect("deterministic state");
+
+    let preview = |restart_instances: bool| {
+        execute_rollback_with_report(
+            repo,
+            &revisions[0],
+            &quadlet_dir,
+            false,
+            restart_instances,
+            Some(state_dir.join("status.json")),
+            true,
+        )
+        .expect("rollback plan only")
+    };
+    let default = preview(false);
+    assert!(
+        default
+            .human_report
+            .contains("instance site-build@main.service keeps the old definition until its next start"),
+        "{}",
+        default.human_report
+    );
+    assert!(default.machine_report.contains("keeps_old_definition"), "{}", default.machine_report);
+
+    let restart = preview(true);
+    assert!(
+        restart
+            .human_report
+            .contains("instance site-build@main.service will be restarted"),
+        "{}",
+        restart.human_report
+    );
+    assert!(restart.machine_report.contains("\"restart\""), "{}", restart.machine_report);
 }

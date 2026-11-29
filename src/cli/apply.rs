@@ -9,7 +9,7 @@ use crate::cli::report::{
 };
 use crate::core::errors::CoreError;
 use crate::core::evaluate::build_desired_snapshot_from_state;
-use crate::core::planner::annotate_template_instances;
+use crate::core::planner::{annotate_template_instances, template_instance_dispositions};
 use crate::core::reconcile::{
     normalize_verification_results_for_desired, reconcile_apply, reconcile_apply_with_retry,
     reconcile_deterministic_plan_with_runtime, reconcile_plan, reconcile_rollback,
@@ -818,12 +818,17 @@ pub fn execute_rollback_with_report(
                 "deterministic rollback state is absent",
             )
         })?;
-    let rollback_preview = reconcile_rollback(
+    let mut rollback_preview = reconcile_rollback(
         &rollback_state,
         &actual.scope_id,
         target_revision_id,
         &actual,
     )?;
+    // The preview shows what the rollback does to running template instances,
+    // as `plan` does (operator-output/Plan instance lines).
+    let template_instances =
+        template_instance_dispositions(&desired, &observed, restart_template_instances);
+    annotate_template_instances(&mut rollback_preview.plan, &template_instances);
     let preview = format_rollback_report(&rollback_preview.target, &rollback_preview.plan);
     let preview_json =
         format_rollback_report_json(&rollback_preview.target, &rollback_preview.plan);
@@ -836,50 +841,36 @@ pub fn execute_rollback_with_report(
             failure_class: None,
             summary: format!("rollback plan ready for {}", target_revision_id),
         };
+        let plan = reconcile_plan(&ReconcileDependencies {
+            restart_template_instances,
+            load_desired: &|| {
+                load_desired_state(repo_source, target_revision_id).map_err(map_plan_error)
+            },
+            read_observed: &|desired| {
+                read_observed_state(quadlet_dir, Some(desired), None).map_err(map_plan_error)
+            },
+            apply_plan: &|plan, desired| {
+                apply_plan_with_desired(plan, desired, quadlet_dir, reload_systemd)
+                    .map(|_| ())
+                    .map_err(map_apply_error)
+            },
+        })?
+        .plan;
         return Ok(ApplyReportBundle {
             result: ApplyResult {
                 run,
                 verification_results: Vec::new(),
                 desired,
                 convergence: None,
-                template_instances: Default::default(),
-                plan: reconcile_plan(&ReconcileDependencies {
-                    restart_template_instances,
-                    load_desired: &|| {
-                        load_desired_state(repo_source, target_revision_id).map_err(map_plan_error)
-                    },
-                    read_observed: &|desired| {
-                        read_observed_state(quadlet_dir, Some(desired), None)
-                            .map_err(map_plan_error)
-                    },
-                    apply_plan: &|plan, desired| {
-                        apply_plan_with_desired(plan, desired, quadlet_dir, reload_systemd)
-                            .map(|_| ())
-                            .map_err(map_apply_error)
-                    },
-                })?
-                .plan,
+                template_instances,
+                plan: plan.clone(),
             },
             human_report: preview.clone(),
             verbose_report: preview,
             machine_report: preview_json,
             result_report: String::new(),
             result_machine_report: String::new(),
-            plan: reconcile_plan(&ReconcileDependencies {
-                restart_template_instances,
-                load_desired: &|| {
-                    load_desired_state(repo_source, target_revision_id).map_err(map_plan_error)
-                },
-                read_observed: &|desired| {
-                    read_observed_state(quadlet_dir, Some(desired), None).map_err(map_plan_error)
-                },
-                apply_plan: &|plan, desired| {
-                    apply_plan_with_desired(plan, desired, quadlet_dir, reload_systemd)
-                        .map(|_| ())
-                        .map_err(map_apply_error)
-                },
-            })?
-            .plan,
+            plan,
         });
     }
 
