@@ -22,7 +22,7 @@ core-ops SHALL treat a unit file as a template when its file name without the fi
 - **THEN** core-ops manages it as an ordinary container whose runtime unit `site-build@main.service` is started on create
 
 ### Requirement: Template activation guard
-core-ops SHALL NOT start, stop or restart a template unit, whichever rule would otherwise schedule it, including the lifecycle on create, change or removal, socket activation, config-driven restarts and runtime recovery. A created or changed template SHALL get only its file write and a daemon-reload.
+core-ops SHALL NOT start, stop or restart a template unit, whichever rule would otherwise schedule it, including the lifecycle on create, change or removal, socket activation, config-driven restarts, runtime recovery and the service stops before a managed mount is removed. A created or changed template SHALL get only its file write and a daemon-reload.
 
 #### Scenario: New template quadlet
 - **WHEN** `site-build@.container` is added to desired state and `core-ops apply` runs

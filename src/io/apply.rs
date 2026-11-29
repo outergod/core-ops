@@ -6,7 +6,7 @@ use crate::core::types::{
     Workload,
 };
 use crate::core::planner::TEMPLATE_INSTANCE_PRECONDITION;
-use crate::core::unit::systemd_unit_for_quadlet_file;
+use crate::core::unit::{is_template_unit_file, systemd_unit_for_quadlet_file};
 use crate::io::systemd::systemd_unit_dir;
 
 #[derive(Debug)]
@@ -554,6 +554,11 @@ fn stop_managed_service_workloads(
     quadlet_dir: &Path,
 ) -> Result<(), ApplyError> {
     for workload in workloads {
+        // A template unit is never stopped (unit-activation/Templates are
+        // never activated); its instances are not managed objects.
+        if is_template_unit_file(&workload.systemd_unit_name) {
+            continue;
+        }
         if matches!(
             workload.quadlet_type,
             QuadletType::Container | QuadletType::Pod
