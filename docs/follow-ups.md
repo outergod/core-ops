@@ -126,3 +126,104 @@ Levels of integration:
   - understand how Quadlets refer to secrets
 3. Provisioning (optional)
   - create via wrapper
+
+## Capability Baseline Findings
+
+> Found while building the OpenSpec capability baseline (2026-11-29). The
+> baseline specifies today's behavior, defects included; fixing one is a
+> normal OpenSpec change that MODIFIES the affected requirement. References
+> such as "controller-state decision 22" or "source-layout D19" point to the
+> `design.md` of the archived `baseline-<capability>` change. Spec Kit IDs
+> resolve through `specs/LEDGER.md`.
+
+### Unbuilt Spec Kit requirements
+
+- 005 FR-013b: no drift exemption for `X-CoreOps`-only differences in mount
+  units; the diff compares whole contents.
+- 005 FR-016: references to undeclared `.mount` units are silently ignored
+  instead of rejected.
+- 006 FR-003: no formatting normalization, so formatting-only edits count as
+  updates (reconciliation D2).
+- 006 FR-005: action classes come from desired vs observed only; the
+  last-applied baseline only affects drift reporting (reconciliation D1).
+- 006 FR-014: `replace` is never classified, and nothing reports removed or
+  recreated objects or the expected disruption (reconciliation D3).
+- 007 FR-026: nothing produces `converged_with_tolerated_variance`; the
+  result view is built but never printed (operator-output D7).
+
+### Defect candidates
+
+Crashes and broken guarantees:
+
+- Field-diff truncation slices at byte 120 (`&single_line[..120]`) and
+  panics on a multi-byte UTF-8 boundary in human plan/apply output.
+- A hard error after the in-progress write (e.g. a failing `systemctl`
+  call) leaves `status.json` at `in_progress`; `status` reports Reconciling
+  until the next attempt (controller-state decision 22).
+- Rollback overwrites `desired_state.requested_ref` with the target SHA,
+  which breaks re-attach (015 FR-006/SC-004).
+  `rollback_from_converged_sets_detached_flag` returns early and never
+  asserts (controller-state decision 8).
+- Published `SHA256SUMS` lines carry a `dist/` prefix, so `sha256sum -c`
+  fails on a flat download (distribution D9).
+
+Correctness:
+
+- A drop-in under `hosts/<h>/A/` that targets service B's unit is applied
+  to B; a base drop-in in service A that targets B's unit passes validation
+  but is silently not applied (source-layout D19).
+- Same-named host overlay drop-ins from two overlay directories targeting
+  one unit are ordered by directory enumeration, not deterministically.
+- Plan classifies a restart for a stopped consumer, but apply executes none
+  (reconciliation D22). Relatedly, an inactive socket-activated consumer
+  reports `restarted` without a restart (operator-output D17; contradicts
+  014 FR-005/SC-003).
+- A socket drop-in removed from desired state is never observed or removed.
+- Explain reports `failed` for containers that do not exist yet
+  (operator-output D10).
+- `release-metadata.json` hardcodes the gate status `passed`, and the merged
+  release download keeps only one architecture's copy (distribution D5).
+- The release job treats any `gh release view` error (auth, network) as a
+  missing release.
+- `create_guest` leaks the static IP lease when Ignition rendering or
+  console-log setup fails after allocation.
+- The README "Release & Verification Model" paragraph predates the
+  release-governance redesign (distribution D15).
+
+Smaller:
+
+- Audit records always write `diffs 0`.
+- `escape_json` escapes only backslash, quote and newline; other control
+  characters make the audit event invalid JSON.
+- Stateless and `--force-no-state` audit events carry null controller
+  provenance.
+- Suggested checks name a nonexistent `<stem>.service` for config files,
+  e.g. `systemctl status Caddyfile.service` (operator-output D22).
+- `impacted_objects` lists the failed object's own dependencies, not
+  downstream impact (operator-output D9).
+- Mount help hints match substrings (`blocked:`, `degraded:`) that never
+  appear in error messages, and could attach to non-mount errors.
+- The config path traversal check rejects legitimate names containing `..`,
+  e.g. `config/a..b` (source-layout D18).
+- Layout errors exit 1 in init'd mode but 65 in stateless mode, and init'd
+  messages name the temporary clone path (source-layout D17).
+- `skill install --global` with an empty or relative `HOME` writes relative
+  to the working directory.
+- `environment.overrides.image_version` only changes a label; the base image
+  comes from `CORE_OPS_VERIFY_BASE_IMAGE`.
+- `core-ops-verify validate --spec specs/009-serial-console-readiness/spec.md`
+  fails because 009 lists non-enum scenario class names
+  (verification-harness D10).
+
+Test hygiene:
+
+- `tests/integration/test_config_roots.rs` and
+  `tests/unit/test_socket_dropin_precedence.rs` are not declared in their
+  `mod.rs`, so they never compile or run.
+- `tests/integration/test_mount_failures.rs` pins mount apply summaries that
+  only the library `reconcile_apply` produces, not the CLI.
+- The `core-ops skill` bundle has drifted from loader behavior, and no test
+  cross-checks the two (skill-install D5).
+- Each baseline `design.md` lists behaviors that rest on code reading only
+  (e.g. agent exit codes, timer schedule, OS-hostname host fallback,
+  VM-only harness paths); they are candidates for tests.
