@@ -4,9 +4,10 @@ description: A timer-driven `site-fetch.container` and a `site-deploy.container`
 scenario_classes:
   - convergence
   - idempotency
+  - regression_detection
 source: accepted
 behavioral_claim: 'core-ops writes and reloads on-demand containers without starting them, starts their timer, and verifies them by LoadState and Result, so an inactive job with a successful last run converges on every apply. A failed last run shows as `last run failed: exit-code` in plan, makes apply exit 1 without starting the job, and clears with `systemctl reset-failed`. Changing an on-demand container does not restart it.'
-rationale: Live-host proof for the on-demand-activation change (unit-activation on-demand recognition, guard and health; operator-output failed-run line). The Podman generator's handling of `[X-CoreOps]`, systemd's `Result=` after a real oneshot run, and timer activation cannot be checked by cargo test.
+rationale: Permanent regression guard for the field report in which timer-driven jobs ran on every deploy and never converged; a core-ops built from 3.2.1 fails the first-apply assertions. Live-host proof for the on-demand-activation change (unit-activation on-demand recognition, guard and health; operator-output failed-run line). The Podman generator's handling of `[X-CoreOps]`, systemd's `Result=` after a real oneshot run, and timer activation cannot be checked by cargo test.
 environment:
   profile: single-blessed-vm
 fixtures:
