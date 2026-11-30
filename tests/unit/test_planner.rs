@@ -31,6 +31,7 @@ fn workload_with_type(name: &str, quadlet_type: QuadletType) -> Workload {
         QuadletType::Timer => "timer",
         QuadletType::Target => "target",
         QuadletType::Path => "path",
+        QuadletType::Service => "service",
     };
     Workload {
         name: name.to_string(),
@@ -2092,4 +2093,217 @@ fn template_timer_is_never_enabled_or_disabled() {
     for plan in [added, changed, removed] {
         assert_eq!(enablement_of(&plan), Vec::new(), "{:?}", actions_of(&plan));
     }
+}
+
+// ── Native services (quadlet-artifacts, reconciliation) ──
+
+const RELAY_V1: &str = "[Service]\nExecStart=/usr/bin/sleep infinity\n";
+const RELAY_V2: &str = "[Service]\nExecStart=/usr/bin/sleep infinity\nEnvironment=V=2\n";
+const CLEANUP: &str = "[Service]\nType=oneshot\nExecStart=/usr/bin/true\n";
+const CLEANUP_TIMER: &str = "[Timer]\nOnBootSec=1h\nUnit=cleanup.service\n";
+
+fn native_service(file_name: &str, contents: &str) -> Workload {
+    file_workload(file_name, QuadletType::Service, contents)
+}
+
+#[test]
+fn new_native_service_is_written_reloaded_and_started() {
+    let desired = desired_state(vec![native_service("relay.service", RELAY_V1)]);
+    assert_eq!(
+        actions_of(&plan(&desired, &observed_state(Vec::new())).expect("plan")),
+        vec![
+            step(WriteQuadlet, "relay.service"),
+            step(ReloadSystemd, "relay.service"),
+            step(StartUnit, "relay.service"),
+        ]
+    );
+}
+
+#[test]
+fn changed_native_service_is_restarted() {
+    let desired = desired_state(vec![native_service("relay.service", RELAY_V2)]);
+    let observed = with_unit(
+        observed_state(vec![native_service("relay.service", RELAY_V1)]),
+        "relay.service",
+        UnitActiveState::Active,
+    );
+    assert_eq!(
+        actions_of(&plan(&desired, &observed).expect("plan")),
+        vec![
+            step(WriteQuadlet, "relay.service"),
+            step(ReloadSystemd, "relay.service"),
+            step(RestartUnit, "relay.service"),
+        ]
+    );
+}
+
+#[test]
+fn socket_created_alongside_its_native_service_starts_the_service_once_after_the_socket() {
+    let desired = desired_state(vec![
+        socket("echo.socket", LISTEN_NEW),
+        native_service("echo.service", RELAY_V1),
+    ]);
+    let plan = plan(&desired, &observed_state(Vec::new())).expect("plan");
+    assert_eq!(
+        actions_of(&plan),
+        vec![
+            step(WriteQuadlet, "echo.service"),
+            step(ReloadSystemd, "echo.service"),
+            step(WriteQuadlet, "echo.socket"),
+            step(ReloadSystemd, "echo.socket"),
+            step(StartUnit, "echo.socket"),
+            step(StartUnit, "echo.service"),
+        ]
+    );
+    assert_eq!(activations_of(&plan, "echo.service"), 1);
+}
+
+#[test]
+fn changed_socket_activated_native_service_is_restarted_once() {
+    let desired = desired_state(vec![
+        socket("echo.socket", LISTEN_NEW),
+        native_service("echo.service", RELAY_V2),
+    ]);
+    let observed = with_unit(
+        observed_state(vec![
+            socket("echo.socket", LISTEN_NEW),
+            native_service("echo.service", RELAY_V1),
+        ]),
+        "echo.service",
+        UnitActiveState::Active,
+    );
+    let plan = plan(&desired, &observed).expect("plan");
+    assert_eq!(
+        actions_of(&plan),
+        vec![
+            step(WriteQuadlet, "echo.service"),
+            step(ReloadSystemd, "echo.service"),
+            step(RestartUnit, "echo.service"),
+        ]
+    );
+    assert_eq!(activations_of(&plan, "echo.service"), 1);
+}
+
+#[test]
+fn native_service_sorts_before_its_timer_on_create_and_after_it_on_removal() {
+    let units = vec![
+        timer("cleanup.timer", CLEANUP_TIMER),
+        native_service("cleanup.service", CLEANUP),
+    ];
+    let first_write = |actions: &[(PlanActionType, String)], kind: PlanActionType| {
+        let position = |target: &str| {
+            actions
+                .iter()
+                .position(|(action_type, t)| *action_type == kind && t == target)
+                .unwrap_or_else(|| panic!("{target} in {actions:?}"))
+        };
+        position("cleanup.service") < position("cleanup.timer")
+    };
+    let created = actions_of(&plan(&desired_state(units.clone()), &observed_state(Vec::new())).expect("plan"));
+    assert!(first_write(&created, WriteQuadlet), "{created:?}");
+    let removed = actions_of(&plan(&desired_state(Vec::new()), &observed_state(units)).expect("plan"));
+    assert!(!first_write(&removed, PlanActionType::RemoveQuadlet), "{removed:?}");
+}
+
+const ROTATE_V1: &str =
+    "[Service]\nType=oneshot\nExecStart=/usr/bin/true\n\n[X-CoreOps]\nActivation=on-demand\n";
+const ROTATE_V2: &str = "[Service]\nType=oneshot\nExecStart=/usr/bin/true\nEnvironment=V=2\n\n[X-CoreOps]\nActivation=on-demand\n";
+
+#[test]
+fn timer_driven_native_service_is_never_started() {
+    let desired = desired_state(vec![
+        native_service("cleanup.service", CLEANUP),
+        timer("cleanup.timer", CLEANUP_TIMER),
+    ]);
+    let created = plan(&desired, &observed_state(Vec::new())).expect("plan");
+    assert_eq!(starts_of(&created), vec!["cleanup.timer"], "{:?}", actions_of(&created));
+
+    let changed_desired = desired_state(vec![
+        native_service("cleanup.service", RELAY_V2),
+        timer("cleanup.timer", CLEANUP_TIMER),
+    ]);
+    let observed = with_unit(
+        observed_state(vec![
+            native_service("cleanup.service", CLEANUP),
+            timer("cleanup.timer", CLEANUP_TIMER),
+        ]),
+        "cleanup.service",
+        UnitActiveState::Active,
+    );
+    let changed = plan(&changed_desired, &observed).expect("plan");
+    assert!(starts_of(&changed).is_empty(), "{:?}", actions_of(&changed));
+}
+
+#[test]
+fn marked_native_service_is_never_started_or_restarted() {
+    let created = plan(
+        &desired_state(vec![native_service("rotate.service", ROTATE_V1)]),
+        &observed_state(Vec::new()),
+    )
+    .expect("plan");
+    assert_eq!(
+        actions_of(&created),
+        vec![
+            step(WriteQuadlet, "rotate.service"),
+            step(ReloadSystemd, "rotate.service"),
+        ]
+    );
+    let changed = plan(
+        &desired_state(vec![native_service("rotate.service", ROTATE_V2)]),
+        &with_unit(
+            observed_state(vec![native_service("rotate.service", ROTATE_V1)]),
+            "rotate.service",
+            UnitActiveState::Active,
+        ),
+    )
+    .expect("plan");
+    assert_eq!(
+        actions_of(&changed),
+        vec![
+            step(WriteQuadlet, "rotate.service"),
+            step(ReloadSystemd, "rotate.service"),
+        ]
+    );
+}
+
+#[test]
+fn marked_native_template_service_stays_a_template() {
+    let template = native_service("backup@.service", ROTATE_V1);
+    let created = plan(&desired_state(vec![template]), &observed_state(Vec::new())).expect("plan");
+    assert_eq!(
+        actions_of(&created),
+        vec![
+            step(WriteQuadlet, "backup@.service"),
+            step(ReloadSystemd, "backup@.service"),
+        ]
+    );
+}
+
+#[test]
+fn failed_on_demand_native_service_is_no_op() {
+    let rotate = native_service("rotate.service", ROTATE_V1);
+    let desired = desired_state(vec![rotate.clone()]);
+    let observed = observed_state(vec![rotate]);
+    let desired_snapshot = build_desired_snapshot_from_state(&desired, "host:alpha");
+    let actual_snapshot = build_observed_snapshot(&observed, Some(&desired), "host:alpha");
+    let failure = VerificationResult {
+        target: "rotate.service".to_string(),
+        status: VerificationStatus::Failure,
+        details: Some("last run failed: exit-code".to_string()),
+    };
+    let plan = plan_deterministic_reconciliation_with_runtime(
+        &desired_snapshot,
+        Some(&desired_snapshot),
+        &actual_snapshot,
+        &[failure],
+    )
+    .expect("deterministic plan");
+
+    let action = plan
+        .actions
+        .iter()
+        .find(|action| action.object_id == "rotate.service")
+        .expect("action");
+    assert_eq!(action.classification, DeterministicActionClass::NoOp);
+    assert_eq!(action.reason, "on-demand unit's last run failed: exit-code");
 }

@@ -3332,6 +3332,7 @@ fn quadlet_type_label(quadlet_type: Option<QuadletType>) -> &'static str {
         Some(QuadletType::Timer) => "timer",
         Some(QuadletType::Target) => "target",
         Some(QuadletType::Path) => "path",
+        Some(QuadletType::Service) => "service",
         None => "unknown",
     }
 }
@@ -3352,6 +3353,7 @@ fn action_label(
                     | Some(QuadletType::Timer)
                     | Some(QuadletType::Target)
                     | Some(QuadletType::Path)
+                    | Some(QuadletType::Service)
             ) {
                 "WriteUnit".to_string()
             } else {
@@ -3368,6 +3370,7 @@ fn action_label(
                     | Some(QuadletType::Timer)
                     | Some(QuadletType::Target)
                     | Some(QuadletType::Path)
+                    | Some(QuadletType::Service)
             ) {
                 "RemoveUnit".to_string()
             } else {

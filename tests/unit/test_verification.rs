@@ -1158,6 +1158,59 @@ fn marker_on_a_template_container_has_no_effect() {
     assert!(on_demand(&units).is_empty());
 }
 
+const NATIVE_ONESHOT: &str = "[Service]\nType=oneshot\nExecStart=/usr/bin/true\n";
+const NATIVE_MARKED: &str =
+    "[Service]\nType=oneshot\nExecStart=/usr/bin/true\n\n[X-CoreOps]\nActivation=on-demand\n";
+
+#[test]
+fn timer_names_a_native_service() {
+    let units = [
+        unit_source("cleanup.service", QuadletType::Service, NATIVE_ONESHOT),
+        unit_source(
+            "cleanup.timer",
+            QuadletType::Timer,
+            "[Timer]\nOnBootSec=1h\nUnit=cleanup.service\n",
+        ),
+    ];
+    assert_eq!(on_demand(&units), vec!["cleanup.service"]);
+}
+
+#[test]
+fn explicit_marker_makes_a_native_service_on_demand() {
+    let units = [unit_source("rotate.service", QuadletType::Service, NATIVE_MARKED)];
+    assert_eq!(on_demand(&units), vec!["rotate.service"]);
+}
+
+#[test]
+fn marker_on_a_native_template_service_has_no_effect() {
+    let units = [unit_source("backup@.service", QuadletType::Service, NATIVE_MARKED)];
+    assert!(on_demand(&units).is_empty());
+}
+
+#[test]
+fn on_demand_native_service_is_verified_by_its_last_run() {
+    let verify = |state: UnitActiveState, result: &str| {
+        let desired =
+            desired_state(vec![unit_source("rotate.service", QuadletType::Service, NATIVE_MARKED)]);
+        let unit = ObservedUnit {
+            unit_name: "rotate.service".to_string(),
+            active_state: state,
+            enabled_state: EnabledState::Disabled,
+            load_state: Some("loaded".to_string()),
+            unit_file_state: None,
+            result: Some(result.to_string()),
+        };
+        let results = verify_state(&desired, &observed_state(vec![unit]));
+        assert_eq!(results.len(), 1, "{results:?}");
+        results.into_iter().next().unwrap()
+    };
+    let passed = verify(UnitActiveState::Inactive, "success");
+    assert_eq!(passed.status, VerificationStatus::Success, "{passed:?}");
+    let failed = verify(UnitActiveState::Failed, "exit-code");
+    assert_eq!(failed.status, VerificationStatus::Failure);
+    assert_eq!(failed.details.as_deref(), Some("last run failed: exit-code"));
+}
+
 fn on_demand_unit(state: UnitActiveState, load: &str, result: Option<&str>) -> ObservedUnit {
     ObservedUnit {
         unit_name: "site-fetch.service".to_string(),
@@ -1285,6 +1338,62 @@ fn reconcile_apply_does_not_recover_a_failed_on_demand_unit() {
         .expect("verification result");
     assert_eq!(failure.status, VerificationStatus::Failure);
     assert_eq!(failure.details.as_deref(), Some("last run failed: exit-code"));
+}
+
+#[test]
+fn reconcile_apply_does_not_recover_an_inactive_on_demand_native_service() {
+    use core_ops::core::reconcile::{reconcile_apply, ReconcileDependencies};
+    use core_ops::core::types::PlanActionType;
+    use std::cell::RefCell;
+
+    let desired = desired_state(vec![
+        unit_source("cleanup.service", QuadletType::Service, NATIVE_ONESHOT),
+        unit_source(
+            "cleanup.timer",
+            QuadletType::Timer,
+            "[Timer]\nOnBootSec=1h\nUnit=cleanup.service\n",
+        ),
+    ]);
+    let unit = |name: &str, state: UnitActiveState| ObservedUnit {
+        unit_name: name.to_string(),
+        active_state: state,
+        enabled_state: EnabledState::Disabled,
+        load_state: Some("loaded".to_string()),
+        unit_file_state: None,
+        result: Some("success".to_string()),
+    };
+    let mut observed = observed_state(vec![
+        unit("cleanup.service", UnitActiveState::Inactive),
+        unit("cleanup.timer", UnitActiveState::Active),
+    ]);
+    observed.workloads = desired.workloads.clone();
+    let applied = RefCell::new(Vec::new());
+    let deps = ReconcileDependencies {
+        restart_template_instances: false,
+        load_desired: &|| Ok(desired.clone()),
+        read_observed: &|_| Ok(observed.clone()),
+        apply_plan: &|plan, _| {
+            applied.borrow_mut().extend(plan.actions.clone());
+            Ok(())
+        },
+    };
+
+    let result = reconcile_apply(&deps).expect("reconcile");
+
+    assert!(
+        !result.plan.actions.iter().any(|action| matches!(
+            action.action_type,
+            PlanActionType::StartUnit | PlanActionType::RestartUnit
+        )),
+        "{:?}",
+        result.plan.actions
+    );
+    let service = result
+        .verification_results
+        .iter()
+        .find(|r| r.target == "cleanup.service")
+        .expect("verification result");
+    assert_eq!(service.status, VerificationStatus::Success, "{service:?}");
 }
 
 // ── Enablement verification (unit-activation) ──

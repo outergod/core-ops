@@ -54,13 +54,20 @@ pub fn is_installable_unit(name: &str, quadlet_type: &QuadletType, contents: &st
 pub fn is_native_unit_type(quadlet_type: &QuadletType) -> bool {
     matches!(
         quadlet_type,
-        QuadletType::Socket
+        QuadletType::Service
+            | QuadletType::Socket
             | QuadletType::Timer
             | QuadletType::Path
             | QuadletType::Target
             | QuadletType::Mount
             | QuadletType::Automount
     )
+}
+
+/// Units activated as a service of their own: containers and native services,
+/// which share the socket pairing and on-demand rules.
+pub fn is_service_like(quadlet_type: &QuadletType) -> bool {
+    matches!(quadlet_type, QuadletType::Container | QuadletType::Service)
 }
 
 /// The `systemctl list-units` pattern matching a template's instances, such as
@@ -190,6 +197,12 @@ mod tests {
     fn timer_wanted_by_timers_target_is_installable() {
         let contents = "[Timer]\nOnCalendar=daily\n\n[Install]\nWantedBy=timers.target\n";
         assert!(is_installable_unit("site-fetch.timer", &QuadletType::Timer, contents));
+    }
+
+    #[test]
+    fn native_service_wanted_by_multi_user_target_is_installable() {
+        let contents = "[Service]\nExecStart=/usr/bin/sleep infinity\n\n[Install]\nWantedBy=multi-user.target\n";
+        assert!(is_installable_unit("relay.service", &QuadletType::Service, contents));
     }
 
     #[test]

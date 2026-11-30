@@ -1,0 +1,6 @@
+[Unit]
+Description=Verification timer whose removal must leave the operator drop-in alone
+
+[Timer]
+OnBootSec=1h
+Unit=ticker.service

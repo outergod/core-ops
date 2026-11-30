@@ -86,7 +86,8 @@ fn destinations_from_state(state: &core_ops::core::types::DesiredState) -> Vec<S
             | core_ops::core::types::QuadletType::SocketDropIn
             | core_ops::core::types::QuadletType::Timer
             | core_ops::core::types::QuadletType::Target
-            | core_ops::core::types::QuadletType::Path => {
+            | core_ops::core::types::QuadletType::Path
+            | core_ops::core::types::QuadletType::Service => {
                 format!("/etc/systemd/system/{}", workload.systemd_unit_name)
             }
         })

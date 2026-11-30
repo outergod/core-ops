@@ -9,7 +9,7 @@ use crate::core::types::{
     NormalizedSnapshot, PathDependencyMode, PreparedTargetPath, QuadletType, ServiceDependencyEdit,
     UnitDependencyMode, Workload,
 };
-use crate::core::unit::apply_service_mount_dependencies;
+use crate::core::unit::{apply_service_mount_dependencies, is_service_like};
 use crate::core::verify::ON_DEMAND_ACTIVATION;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -868,9 +868,9 @@ fn validate_activation_marker(artifact: &EvaluatedArtifact) -> Result<(), Evalua
     else {
         return Ok(());
     };
-    if artifact.quadlet_type != QuadletType::Container {
+    if !is_service_like(&artifact.quadlet_type) {
         return Err(EvaluationError::new(format!(
-            "X-CoreOps Activation is supported only in .container quadlets: {}",
+            "X-CoreOps Activation is supported only in .container and .service units: {}",
             artifact.name
         )));
     }

@@ -191,6 +191,13 @@ Correctness:
   old service is stopped (socket-restart-sequence follow-up b).
 - Explain reports `failed` for containers that do not exist yet
   (operator-output D10).
+- `init --force` with a different repository or ref resets the state to
+  never-run (`write_init_state` → `persist_never_run_state`), dropping the
+  last applied revision. The next apply finds managed objects but no last
+  applied revision, so `classify_apply_run_display_state` labels it
+  `(recovery from failed initial apply)` although the earlier apply
+  converged. Seen in every VM scenario that re-inits with `force: true`
+  (e.g. `accepted-native-service-units`, apply-v2 and apply-v3).
 - `release-metadata.json` hardcodes the gate status `passed`, and the merged
   release download keeps only one architecture's copy (distribution D5).
 - The release job treats any `gh release view` error (auth, network) as a
@@ -230,6 +237,15 @@ Test hygiene:
 - `tests/integration/test_config_roots.rs` and
   `tests/unit/test_socket_dropin_precedence.rs` are not declared in their
   `mod.rs`, so they never compile or run.
+- The `detect-config-file-misattribution` step of
+  `accepted-socket-activated-trigger.yaml` always passes: it runs
+  `! core-ops apply … | grep -F …`, but `core-ops` is not on the guest
+  `PATH` (the harness runs it from `/var/tmp/core-ops-verify/<run>/bin/`),
+  so the command fails with "not found", `grep` sees no input, and `!`
+  turns that into success. The ConfigFile misattribution check has never
+  run. Fix: give the harness a "step stdout does not contain" assertion and
+  apply that to the apply step's output, or put the binary on the guest
+  `PATH`, and make guest checks fail when the command itself fails.
 - `tests/integration/test_mount_failures.rs` pins mount apply summaries that
   only the library `reconcile_apply` produces, not the CLI.
 - The `core-ops skill` bundle has drifted from loader behavior, and no test

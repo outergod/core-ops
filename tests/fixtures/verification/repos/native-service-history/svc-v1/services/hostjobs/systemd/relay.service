@@ -1,0 +1,8 @@
+[Unit]
+Description=Verification native service that runs until stopped
+
+[Service]
+ExecStart=/usr/bin/sleep infinity
+
+[Install]
+WantedBy=multi-user.target

@@ -59,6 +59,12 @@ fn read_quadlet_dir_inner(dir: &Path, workloads: &mut Vec<Workload>) -> Result<(
             continue;
         }
         match load_quadlet_file(&path) {
+            // Native services live only in the systemd unit directory; a
+            // `.service` here is not a managed workload (quadlet-artifacts/
+            // Stale native unit discovery).
+            Ok(workload) if workload.quadlet_type == QuadletType::Service => {
+                log::warn!("unsupported quadlet extension: service");
+            }
             Ok(workload) => workloads.push(workload),
             Err(QuadletError::UnsupportedExtension(ext)) => {
                 log::warn!("unsupported quadlet extension: {}", ext);
@@ -115,6 +121,7 @@ pub(crate) fn parse_quadlet_name(file_name: &str) -> Result<(String, QuadletType
         "timer" => QuadletType::Timer,
         "target" => QuadletType::Target,
         "path" => QuadletType::Path,
+        "service" => QuadletType::Service,
         _ => return Err(QuadletError::UnsupportedExtension(ext.to_string())),
     };
 

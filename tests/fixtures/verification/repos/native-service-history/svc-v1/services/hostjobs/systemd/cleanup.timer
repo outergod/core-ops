@@ -1,0 +1,6 @@
+[Unit]
+Description=Verification timer that names its native service
+
+[Timer]
+OnBootSec=1h
+Unit=cleanup.service

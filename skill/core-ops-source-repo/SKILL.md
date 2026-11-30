@@ -40,7 +40,8 @@ services/<svc-id>/
 │   ├── <unit>.pod
 │   └── <unit>.<ext>.d/
 │       └── <file>.conf   # drop-ins for the unit one level up
-├── systemd/              # Native systemd units (sockets, timers, mounts, …)
+├── systemd/              # Native systemd units (services, sockets, timers, mounts, …)
+│   ├── <unit>.service
 │   ├── <unit>.socket
 │   ├── <unit>.timer
 │   ├── <unit>.target
@@ -156,26 +157,28 @@ The loader knows three payload kinds. Each maps a source path to a destination o
 | Payload kind | Extensions |
 |---|---|
 | `quadlet` | `.container`, `.volume`, `.network`, `.pod` |
-| `systemd` | `.socket`, `.timer`, `.target`, `.mount`, `.path` |
+| `systemd` | `.service`, `.socket`, `.timer`, `.target`, `.mount`, `.path` |
 
 A unit in the wrong payload-kind directory (e.g. `quadlet/foo.socket`) is rejected with a diagnostic naming the offending file and the expected payload kind. The split is structural, not stylistic — `quadlet/` is for Quadlet-generator inputs that podman-systemd compiles into runtime units; `systemd/` is for native unit files that systemd loads directly.
 
+A native `.service` suits a host job or daemon that needs no container. core-ops activates it like a container: started on create, restarted on change, started again when found inactive, stopped on removal; a same-stem `.socket` activates it. A `<unit>.service` and a `<unit>.container` cannot both be selected, and `service.yaml` mount dependencies do not apply to it (declare `RequiresMountsFor=` yourself). Removal deletes only the unit file, so drop-ins in `/etc/systemd/system/<unit>.service.d/` stay.
+
 ### Template units (`@` in the file name)
 
-A stem ending in `@` is a template: `site-build@.container`, `cache@.volume`, `lan@.network`, `backup@.timer`, and `.socket`, `.path`, `.target`. core-ops writes it and reloads systemd but never starts the template itself; a timer or another unit starts instances such as `site-build@main.service`. Rules:
+A stem ending in `@` is a template: `site-build@.container`, `cache@.volume`, `lan@.network`, `backup@.timer`, and `.service`, `.socket`, `.path`, `.target`. core-ops writes it and reloads systemd but never starts the template itself; a timer or another unit starts instances such as `site-build@main.service`. Rules:
 
 - `.pod` and `.mount` files cannot be templates.
 - `.volume`, `.network` and `.pod` files cannot carry text after the `@` (`cache@main.volume` is rejected). `site-build@main.container` is an ordinary container.
 - A container cannot reference a template volume or network by file name. Wire it by hand: `Requires=` and `After=cache-volume@%i.service`, plus `Volume=systemd-cache-%i:/cache`.
 - Two files must not share a runtime unit name (`data.volume` and `data-volume.container` both become `data-volume.service`).
 
-### On-demand containers (jobs)
+### On-demand containers and services (jobs)
 
-A container is on-demand when its quadlet sets `[X-CoreOps]` `Activation=on-demand`, or when a desired, non-template `.timer` or `.path` names its service (`Unit=`, else `<stem>.service`). Use the marker for jobs that something core-ops cannot see starts, such as another job. core-ops writes, reloads and removes an on-demand container but never starts or restarts it; its trigger runs it. It is healthy when systemd loaded it and its last run succeeded (`Result=success`), even while `inactive`. A failed last run keeps the host not converged until a later run succeeds or someone runs `systemctl reset-failed <unit>`. `Activation=` accepts only `on-demand`, and only in `.container` files.
+A container or native `.service` is on-demand when it sets `[X-CoreOps]` `Activation=on-demand`, or when a desired, non-template `.timer` or `.path` names its service (`Unit=`, else `<stem>.service`). Use the marker for jobs that something core-ops cannot see starts, such as another job. core-ops writes, reloads and removes an on-demand unit but never starts or restarts it; its trigger runs it. It is healthy when systemd loaded it and its last run succeeded (`Result=success`), even while `inactive`. A failed last run keeps the host not converged until a later run succeeds or someone runs `systemctl reset-failed <unit>`. `Activation=` accepts only `on-demand`, and only in `.container` and `.service` files.
 
 ### Enabling native units (`[Install]`)
 
-core-ops enables a non-template native unit in `systemd/` whose `[Install]` sets a non-empty `WantedBy=`, `RequiredBy=`, `UpheldBy=` or `Alias=` (`Also=` alone does not count). Give a timer `WantedBy=timers.target` so it comes back after a reboot.
+core-ops enables a non-template native unit in `systemd/` whose `[Install]` sets a non-empty `WantedBy=`, `RequiredBy=`, `UpheldBy=` or `Alias=` (`Also=` alone does not count). Give a timer `WantedBy=timers.target` and a long-running native service `WantedBy=multi-user.target` so they come back after a reboot.
 
 - On create or change, apply runs `systemctl reenable <unit>` after the reload, so the links always match the current `[Install]`. Enabling never starts a unit.
 - If a change drops the `[Install]` targets, apply runs `systemctl disable <unit>`. On removal it runs `disable` after the stop and before deleting the file.
@@ -261,7 +264,7 @@ The drop-in directory MUST live in the same payload-kind subtree as its parent u
 | **Instance file** | a `.volume`, `.network` or `.pod` stem with text after `@` | "template instance file not supported: <path>" |
 | **Runtime unit conflict** | two files compile to the same runtime unit | "runtime unit conflict: <unit> (<a>, <b>)" |
 | **Activation value** | `[X-CoreOps] Activation=` other than `on-demand` | "unsupported X-CoreOps Activation value in <unit>: <value>" |
-| **Activation kind** | `[X-CoreOps] Activation=` outside a `.container` | "X-CoreOps Activation is supported only in .container quadlets: <unit>" |
+| **Activation kind** | `[X-CoreOps] Activation=` outside a `.container` or `.service` | "X-CoreOps Activation is supported only in .container and .service units: <unit>" |
 
 Plus the per-key rules covered in §3, §4, and §6.
 
@@ -495,7 +498,7 @@ When you finish authoring a repository or a change to one, walk this list:
 1. **Top-level shape**: only `services/` and `hosts/` (plus `_*` / `.*` reserved names like `.git/`, `README.md`).
 2. **Identifiers**: every service id and host id matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`.
 3. **Payload-kind dirs**: every file under a service is in `quadlet/`, `systemd/`, or `config/` — no `*.container` directly at service root.
-4. **Extensions match payload kind**: `*.container/.volume/.network/.pod` in `quadlet/`; `*.socket/.timer/.target/.mount/.path` in `systemd/`.
+4. **Extensions match payload kind**: `*.container/.volume/.network/.pod` in `quadlet/`; `*.service/.socket/.timer/.target/.mount/.path` in `systemd/`.
 5. **`service.yaml`**: present iff `<config-root>` differs from `<svc-id>`. Schema: only `config-root` key, kebab-case.
 6. **`host.yaml`**: present in every `hosts/<h>/`. `host` matches the directory name. Every entry in `services` has a corresponding `services/<svc-id>/` directory.
 7. **Host overlays**: only drop-ins under `*.d/` and whole-file replacements under `config/`. No base units at `hosts/<h>/<svc>/{quadlet,systemd}/<unit>.<ext>` (without `.d/`).

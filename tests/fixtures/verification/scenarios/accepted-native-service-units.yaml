@@ -1,0 +1,189 @@
+scenario_id: accepted-native-service-units
+title: Native services from systemd/ are started, enabled, restarted on change and removed without their drop-ins, and a timer-driven one is never started
+description: A service's `systemd/` directory holds a long-running `relay.service` with `WantedBy=multi-user.target`, a oneshot `cleanup.service` and a `cleanup.timer` that names it. core-ops starts and enables `relay.service`, so it is active again after a reboot before any further apply, and treats `cleanup.service` as on-demand, so it never runs. Changing both services restarts only `relay.service`. Removing `relay.service` stops it and deletes its unit file, but leaves an operator drop-in in `relay.service.d/`.
+scenario_classes:
+  - convergence
+  - idempotency
+  - reboot_resilience
+source: accepted
+behavioral_claim: 'core-ops writes native `.service` units from `systemd/` to `/etc/systemd/system` and activates them like containers: a new service is started and, with an `[Install]` target, enabled; a changed one is restarted; a removed one is stopped and only its unit file is deleted. A native service named by a managed timer is on-demand and never started or restarted, yet its host converges. A second apply of the same revision does not restart the running service.'
+rationale: Live-host proof for the native-service-units change (source-layout systemd payload kind; quadlet-artifacts native unit placement and stale discovery; unit-activation on-demand recognition and installable native units), the last point of the on-demand units field report. A core-ops built from 4.0.0 cannot load svc-v1, because its loader rejects `.service` files under `systemd/`. cargo test cannot check systemd's boot-time activation, real restarts or its handling of a drop-in directory whose unit file is gone.
+environment:
+  profile: single-blessed-vm
+fixtures:
+  repo_fixture: tests/fixtures/verification/repos/native-service-history
+  revision_under_test: svc-v3
+  repository_evolution:
+    history_fixture: tests/fixtures/verification/repos/native-service-history
+    revisions:
+      - svc-v1
+      - svc-v2
+      - svc-v3
+    states:
+      - valid
+      - valid
+      - valid
+    transition_expectations:
+      - both svc-v1 applies converge with relay.service active and enabled, cleanup.timer active and cleanup.service never run
+      - after a reboot, relay.service is active before any further apply
+      - svc-v2 restarts relay.service and still never runs cleanup.service
+      - svc-v3 removes relay.service and keeps its operator drop-in
+steps:
+  - step_id: boot
+    step_type: boot
+    target: guest
+
+  # (a) create: relay.service is started and enabled, cleanup.service is not run
+  - step_id: init-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: svc-v1
+  - step_id: apply-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: v1-state
+    step_type: guest_command
+    target: guest
+    command: 'systemctl is-active relay.service && test "$(systemctl is-enabled relay.service)" = enabled && systemctl is-active cleanup.timer && test "$(systemctl show -p LoadState --value cleanup.service)" = loaded && test ! -e /var/tmp/native-service/runs && head -n1 /etc/systemd/system/relay.service | grep -qx "# managed-by: core-ops" && systemctl show -p InvocationID --value relay.service | sudo tee /var/tmp/relay-v1-id'
+  - step_id: apply-v1-again
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: v1-not-restarted
+    step_type: guest_command
+    target: guest
+    command: 'test "$(systemctl show -p InvocationID --value relay.service)" = "$(sudo cat /var/tmp/relay-v1-id)"'
+
+  # (b) reboot: the [Install] link brings relay.service back without an apply
+  - step_id: reboot
+    step_type: reboot
+    target: guest
+  - step_id: wait-ready
+    step_type: wait_ready
+    target: guest
+  - step_id: active-after-reboot
+    step_type: guest_command
+    target: guest
+    command: 'systemctl is-active relay.service && systemctl show -p InvocationID --value relay.service | sudo tee /var/tmp/relay-boot-id'
+
+  # (c) change: relay.service is restarted, cleanup.service is still not run
+  - step_id: init-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: svc-v2
+      force: true
+  - step_id: apply-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: v2-state
+    step_type: guest_command
+    target: guest
+    command: 'id=$(systemctl show -p InvocationID --value relay.service); echo "invocation=$id"; systemctl is-active relay.service && test -n "$id" && test "$id" != "$(sudo cat /var/tmp/relay-boot-id)" && grep -qx "Environment=RELAY_REVISION=2" /etc/systemd/system/relay.service && test ! -e /var/tmp/native-service/runs'
+
+  # (d) removal: the unit file goes, the operator drop-in stays
+  - step_id: add-drop-in
+    step_type: guest_command
+    target: guest
+    command: 'sudo mkdir -p /etc/systemd/system/relay.service.d && printf "[Service]\nEnvironment=LOCAL=1\n" | sudo tee /etc/systemd/system/relay.service.d/10-local.conf'
+  - step_id: init-v3
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: svc-v3
+      force: true
+  - step_id: apply-v3
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: v3-state
+    step_type: guest_command
+    target: guest
+    command: 'ls -la /etc/systemd/system/relay.service.d/; test ! -e /etc/systemd/system/relay.service && test -f /etc/systemd/system/relay.service.d/10-local.conf && test "$(systemctl is-active relay.service)" = inactive'
+assertions:
+  - assertion_id: init-v1-succeeded
+    assertion_type: step_exit_code_is
+    target: init-v1
+    expected_state: "0"
+    failure_message: Init of svc-v1 did not exit successfully.
+  - assertion_id: apply-v1-converged
+    assertion_type: step_stdout_contains
+    target: apply-v1
+    expected_state: "Outcome: converged"
+    failure_message: The first apply of svc-v1 did not converge; systemd/ may still reject .service files.
+  - assertion_id: v1-state
+    assertion_type: step_exit_code_is
+    target: v1-state
+    expected_state: "0"
+    failure_message: After the first apply, relay.service was not active, enabled and marked, cleanup.timer was not active, or cleanup.service was not loaded or had run.
+  - assertion_id: apply-v1-again-converged
+    assertion_type: step_stdout_contains
+    target: apply-v1-again
+    expected_state: "Outcome: converged"
+    failure_message: The second apply of svc-v1 did not converge.
+  - assertion_id: v1-not-restarted
+    assertion_type: step_exit_code_is
+    target: v1-not-restarted
+    expected_state: "0"
+    failure_message: The second apply of an unchanged revision restarted relay.service.
+  - assertion_id: active-after-reboot
+    assertion_type: step_exit_code_is
+    target: active-after-reboot
+    expected_state: "0"
+    failure_message: relay.service was not active after the reboot, before any further apply.
+  - assertion_id: init-v2-succeeded
+    assertion_type: step_exit_code_is
+    target: init-v2
+    expected_state: "0"
+    failure_message: Init of svc-v2 did not exit successfully.
+  - assertion_id: apply-v2-converged
+    assertion_type: step_stdout_contains
+    target: apply-v2
+    expected_state: "Outcome: converged"
+    failure_message: Applying the changed native services did not converge.
+  - assertion_id: v2-state
+    assertion_type: step_exit_code_is
+    target: v2-state
+    expected_state: "0"
+    failure_message: The changed relay.service was not restarted with its new contents, or the on-demand cleanup.service ran.
+  - assertion_id: add-drop-in-succeeded
+    assertion_type: step_exit_code_is
+    target: add-drop-in
+    expected_state: "0"
+    failure_message: Creating the operator drop-in for relay.service failed.
+  - assertion_id: init-v3-succeeded
+    assertion_type: step_exit_code_is
+    target: init-v3
+    expected_state: "0"
+    failure_message: Init of svc-v3 did not exit successfully.
+  - assertion_id: apply-v3-converged
+    assertion_type: step_stdout_contains
+    target: apply-v3
+    expected_state: "Outcome: converged"
+    failure_message: Removing relay.service did not converge; removal may have tried to delete relay.service.d/.
+  - assertion_id: v3-state
+    assertion_type: step_exit_code_is
+    target: v3-state
+    expected_state: "0"
+    failure_message: After removal, relay.service's unit file survived, its operator drop-in was deleted, or the service was still active.

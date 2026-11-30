@@ -855,7 +855,7 @@ fn workloads_from_evaluation(output: &EvaluationOutput) -> Vec<Workload> {
 }
 
 fn workload_from_artifact(artifact: &EvaluatedArtifact) -> Workload {
-    // Native systemd units (socket / timer / target / path) get the
+    // Native systemd units (service / socket / timer / target / path) get the
     // `# managed-by: core-ops` marker injected so observed-state
     // reads can identify CoreOps leftovers when the unit has been
     // removed from desired and emit `RemoveQuadlet` for cleanup.
@@ -864,7 +864,11 @@ fn workload_from_artifact(artifact: &EvaluatedArtifact) -> Workload {
     // mount/automount carry the marker via render_*_unit().
     let contents = if matches!(
         artifact.quadlet_type,
-        QuadletType::Socket | QuadletType::Timer | QuadletType::Target | QuadletType::Path
+        QuadletType::Service
+            | QuadletType::Socket
+            | QuadletType::Timer
+            | QuadletType::Target
+            | QuadletType::Path
     ) {
         crate::io::quadlet::normalize_native_unit_contents(&artifact.contents)
     } else {
@@ -1211,6 +1215,7 @@ impl PayloadKind {
                 | (PayloadKind::Systemd, QuadletType::Timer)
                 | (PayloadKind::Systemd, QuadletType::Target)
                 | (PayloadKind::Systemd, QuadletType::Path)
+                | (PayloadKind::Systemd, QuadletType::Service)
         )
     }
 }

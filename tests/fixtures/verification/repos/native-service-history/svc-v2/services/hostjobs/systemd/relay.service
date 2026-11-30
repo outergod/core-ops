@@ -1,0 +1,9 @@
+[Unit]
+Description=Verification native service that runs until stopped
+
+[Service]
+ExecStart=/usr/bin/sleep infinity
+Environment=RELAY_REVISION=2
+
+[Install]
+WantedBy=multi-user.target

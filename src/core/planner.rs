@@ -13,7 +13,8 @@ use crate::core::types::{
     VerificationStatus, Workload,
 };
 use crate::core::unit::{
-    is_installable_unit, is_native_unit_type, is_template_unit_file, systemd_unit_for_quadlet_file,
+    is_installable_unit, is_native_unit_type, is_service_like, is_template_unit_file,
+    systemd_unit_for_quadlet_file,
 };
 use crate::core::validation::{detect_semantic_dependency_cycle, validate_desired_state};
 use crate::core::verify::{
@@ -57,7 +58,7 @@ pub fn plan_with_instance_restarts(
         .collect::<std::collections::BTreeMap<_, _>>();
 
     let socket_stems = desired_socket_stems(&desired.workloads);
-    let container_stems = desired_container_stems(&desired.workloads);
+    let service_stems = desired_service_stems(&desired.workloads);
     let automount_stems = desired_automount_stems(&desired.workloads);
     let mut per_diff = Vec::with_capacity(diffs.len());
     for diff in &diffs {
@@ -65,7 +66,7 @@ pub fn plan_with_instance_restarts(
             diff,
             prepared_paths.get(&diff.name).map(String::as_str),
             &socket_stems,
-            &container_stems,
+            &service_stems,
             &automount_stems,
         );
         let mut entry = Vec::new();
@@ -290,7 +291,7 @@ fn socket_restart_sequence(
         let mut start = false;
         for (diff, actions) in diffs.iter().zip(per_diff.iter_mut()) {
             let moves = match diff_type(diff) {
-                Some(QuadletType::Container) => true,
+                Some(ref quadlet_type) if is_service_like(quadlet_type) => true,
                 Some(QuadletType::Socket) => created_sockets.contains(diff.name.as_str()),
                 _ => false,
             };
@@ -926,7 +927,7 @@ pub fn plan_deterministic_reconciliation_with_runtime(
     })
 }
 
-/// Object ids of the desired snapshot's on-demand containers
+/// Object ids of the desired snapshot's on-demand containers and native services
 /// (unit-activation/On-demand unit recognition), resolved from the same
 /// unit names, quadlet types and contents as the executable plan.
 fn on_demand_objects(desired: &NormalizedSnapshot) -> BTreeSet<String> {
@@ -934,6 +935,7 @@ fn on_demand_objects(desired: &NormalizedSnapshot) -> BTreeSet<String> {
         let fields = &object.material_fields;
         let quadlet_type: &'static QuadletType = match fields.get("quadlet_type")?.as_str() {
             "container" => &QuadletType::Container,
+            "service" => &QuadletType::Service,
             "timer" => &QuadletType::Timer,
             "path" => &QuadletType::Path,
             _ => return None,
@@ -949,8 +951,10 @@ fn on_demand_objects(desired: &NormalizedSnapshot) -> BTreeSet<String> {
         .objects
         .iter()
         .filter(|object| {
-            object.material_fields.get("quadlet_type").map(String::as_str) == Some("container")
-                && runtime_units.contains(&systemd_unit_for_quadlet_file(&object.object_id))
+            matches!(
+                object.material_fields.get("quadlet_type").map(String::as_str),
+                Some("container" | "service")
+            ) && runtime_units.contains(&systemd_unit_for_quadlet_file(&object.object_id))
         })
         .map(|object| object.object_id.clone())
         .collect()
@@ -1248,7 +1252,7 @@ fn actions_for_diff(
     diff: &DiffItem,
     prepared_path: Option<&str>,
     socket_stems: &HashSet<String>,
-    container_stems: &HashSet<String>,
+    service_stems: &HashSet<String>,
     automount_stems: &HashSet<String>,
 ) -> Vec<PlanAction> {
     let name = diff.name.as_str();
@@ -1267,7 +1271,7 @@ fn actions_for_diff(
         Some(QuadletType::ConfigFile) => false,
         Some(QuadletType::Volume) => false,
         Some(QuadletType::Mount | QuadletType::Automount) => true,
-        Some(QuadletType::Container) => {
+        Some(ref service) if is_service_like(service) => {
             let stem = stem_for_unit_name(name);
             match stem {
                 Some(stem) => !socket_stems.contains(stem),
@@ -1304,7 +1308,7 @@ fn actions_for_diff(
                     actions.push(action(PlanActionType::RestartUnit, &socket_unit));
                 }
             }
-            if should_start_service_for_socket(quadlet_type.as_ref(), name, container_stems) {
+            if should_start_service_for_socket(quadlet_type.as_ref(), name, service_stems) {
                 actions.push(action(
                     PlanActionType::StartUnit,
                     &format!("{}.service", stem_for_unit_name(name).unwrap_or(name)),
@@ -1387,10 +1391,12 @@ fn desired_socket_stems(workloads: &[crate::core::types::Workload]) -> HashSet<S
         .collect()
 }
 
-fn desired_container_stems(workloads: &[crate::core::types::Workload]) -> HashSet<String> {
+/// Stems of desired containers and native services, whose `<stem>.service` a
+/// same-stem socket activates.
+fn desired_service_stems(workloads: &[crate::core::types::Workload]) -> HashSet<String> {
     workloads
         .iter()
-        .filter(|workload| workload.quadlet_type == QuadletType::Container)
+        .filter(|workload| is_service_like(&workload.quadlet_type))
         .filter_map(|workload| {
             stem_for_unit_name(&workload.systemd_unit_name).map(|s| s.to_string())
         })
@@ -1414,13 +1420,13 @@ fn stem_for_unit_name(name: &str) -> Option<&str> {
 fn should_start_service_for_socket(
     quadlet_type: Option<&QuadletType>,
     name: &str,
-    container_stems: &HashSet<String>,
+    service_stems: &HashSet<String>,
 ) -> bool {
     if !matches!(quadlet_type, Some(QuadletType::Socket)) {
         return false;
     }
     match stem_for_unit_name(name) {
-        Some(stem) => container_stems.contains(stem),
+        Some(stem) => service_stems.contains(stem),
         None => false,
     }
 }
@@ -1430,7 +1436,7 @@ fn should_restart_service_for_container(
     name: &str,
     socket_stems: &HashSet<String>,
 ) -> bool {
-    if !matches!(quadlet_type, Some(QuadletType::Container)) {
+    if !quadlet_type.is_some_and(is_service_like) {
         return false;
     }
     match stem_for_unit_name(name) {
@@ -1485,12 +1491,15 @@ fn order_for_type(quadlet_type: Option<QuadletType>) -> u8 {
         Some(QuadletType::Target) => 5,
         Some(QuadletType::Path) => 6,
         Some(QuadletType::Container) => 7,
-        Some(QuadletType::SocketDropIn) => 8,
-        Some(QuadletType::Socket) => 9,
+        // Native services follow containers, ahead of the sockets and
+        // timers that name them.
+        Some(QuadletType::Service) => 8,
+        Some(QuadletType::SocketDropIn) => 9,
+        Some(QuadletType::Socket) => 10,
         // Timer activations come after their backing service exists.
-        Some(QuadletType::Timer) => 10,
-        Some(QuadletType::Pod) => 11,
-        None => 12,
+        Some(QuadletType::Timer) => 11,
+        Some(QuadletType::Pod) => 12,
+        None => 13,
     }
 }
 
@@ -1502,15 +1511,16 @@ fn reverse_order_for_type(quadlet_type: Option<QuadletType>) -> u8 {
         Some(QuadletType::SocketDropIn) => 1,
         Some(QuadletType::Socket) => 2,
         Some(QuadletType::Path) => 3,
-        Some(QuadletType::Container) => 4,
-        Some(QuadletType::Target) => 5,
-        Some(QuadletType::Network) => 6,
-        Some(QuadletType::Volume) => 7,
-        Some(QuadletType::Automount) => 8,
-        Some(QuadletType::Mount) => 9,
-        Some(QuadletType::ConfigFile) => 10,
-        Some(QuadletType::Pod) => 11,
-        None => 12,
+        Some(QuadletType::Service) => 4,
+        Some(QuadletType::Container) => 5,
+        Some(QuadletType::Target) => 6,
+        Some(QuadletType::Network) => 7,
+        Some(QuadletType::Volume) => 8,
+        Some(QuadletType::Automount) => 9,
+        Some(QuadletType::Mount) => 10,
+        Some(QuadletType::ConfigFile) => 11,
+        Some(QuadletType::Pod) => 12,
+        None => 13,
     }
 }
 

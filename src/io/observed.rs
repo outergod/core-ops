@@ -225,7 +225,7 @@ fn read_native_mount_units(
     Ok(workloads)
 }
 
-/// Read native systemd timer / target / path units from the systemd
+/// Read native systemd service / timer / target / path units from the systemd
 /// unit dir. Includes a file under either of these conditions:
 ///
 ///  - it appears in the desired set (so reconcile pairs it with the
@@ -269,6 +269,8 @@ fn read_native_passive_units(
             QuadletType::Target
         } else if unit_name.ends_with(".path") {
             QuadletType::Path
+        } else if unit_name.ends_with(".service") {
+            QuadletType::Service
         } else {
             continue;
         };
@@ -301,7 +303,7 @@ fn desired_native_passive_unit_names(desired: &DesiredState) -> std::collections
         .filter(|w| {
             matches!(
                 w.quadlet_type,
-                QuadletType::Timer | QuadletType::Target | QuadletType::Path
+                QuadletType::Timer | QuadletType::Target | QuadletType::Path | QuadletType::Service
             )
         })
         .map(|w| w.systemd_unit_name.clone())

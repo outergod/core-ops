@@ -1,0 +1,7 @@
+[Unit]
+Description=Verification native on-demand job started by cleanup.timer
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sh -c 'mkdir -p /var/tmp/native-service && echo run >> /var/tmp/native-service/runs'
+Environment=CLEANUP_REVISION=2
