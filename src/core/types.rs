@@ -258,6 +258,11 @@ pub struct ObservedUnit {
     pub unit_name: String,
     pub active_state: UnitActiveState,
     pub enabled_state: EnabledState,
+    /// systemd `LoadState` (`loaded`, `not-found`, ...); `None` when not queried.
+    pub load_state: Option<String>,
+    /// systemd `Result` of the last run (`success`, `exit-code`, ...); `None`
+    /// when not queried.
+    pub result: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

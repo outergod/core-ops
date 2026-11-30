@@ -46,6 +46,8 @@ fn repeated_failure_detection_stops_after_bounded_retry_budget() {
                     unit_name: "alpha.service".to_string(),
                     active_state: UnitActiveState::Inactive,
                     enabled_state: EnabledState::Enabled,
+                    load_state: None,
+                    result: None,
                 }],
                 workloads: Vec::new(),
                 template_instances: Default::default(),

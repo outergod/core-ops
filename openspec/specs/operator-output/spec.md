@@ -55,11 +55,15 @@ The plan `summary` SHALL contain `changed_count` (entries whose action is not `n
 - **THEN** `summary` is `changed_count` 2, `unchanged_count` 2, `blocked_count` 1, `skipped_count` 0 and `total_count` 5
 
 ### Requirement: Plan action vocabulary
-Plan entry `action` SHALL be one of `create`, `update`, `replace`, `delete`, `recover`, `restart`, `no_op`, `blocked` or `skipped`. The planner SHALL emit only `create`, `update`, `delete`, `recover`, `restart`, `no_op` and `blocked`; `replace` and `skipped` are reserved contract values that current plans never contain.
+Plan entry `action` SHALL be one of `create`, `update`, `replace`, `delete`, `recover`, `restart`, `no_op`, `blocked` or `skipped`. The planner SHALL emit only `create`, `update`, `delete`, `recover`, `restart`, `no_op` and `blocked`; `replace` and `skipped` are reserved contract values that current plans never contain. A failed on-demand unit SHALL stay `no_op` (unit-activation/On-demand unit health).
 
 #### Scenario: Runtime-only recovery
 - **WHEN** an object's declarative state is unchanged but its runtime verification fails
 - **THEN** its plan entry has action `recover`, not `no_op`
+
+#### Scenario: Failed on-demand unit
+- **WHEN** the on-demand `site-deploy.container` is unchanged and its last run failed
+- **THEN** its plan entry has action `no_op` and one cause of kind `runtime_variance`
 
 ### Requirement: Cause kind vocabulary
 A cause SHALL have `kind` and `summary`, and MAY have `source_object` and `details`. `kind` SHALL be one of `desired_change`, `drift`, `dependency_change`, `dependency_failure`, `blocked_prerequisite`, `runtime_variance`, `recovery_required`, `replacement_required`, `restart_required` or `no_change`. Current output never emits `dependency_failure`, `replacement_required`, `restart_required` or `no_change`.
@@ -602,3 +606,10 @@ Apply SHALL report the stop and start of an activated service as part of the fir
 #### Scenario: Service start fails
 - **WHEN** `systemctl start traefik.service` fails during that apply
 - **THEN** the failure block names `socket/traefik.socket`, its message contains `traefik.service`, and apply exits 1
+
+### Requirement: Plan line for a failed on-demand unit
+Beneath the `no_op` entry of a failed on-demand unit, human plan output SHALL print the indented line `last run failed: <result>; on-demand units are not started by core-ops`.
+
+#### Scenario: Failed deploy job
+- **WHEN** the on-demand `site-deploy.service` failed with `Result=exit-code` and `core-ops plan` runs
+- **THEN** beneath `container/site-deploy.container` in the Unchanged group the plan prints `last run failed: exit-code; on-demand units are not started by core-ops`

@@ -69,6 +69,8 @@ fn verify_container_requires_active_unit() {
         unit_name: "alpha.service".to_string(),
         active_state: UnitActiveState::Inactive,
         enabled_state: EnabledState::Enabled,
+        load_state: None,
+        result: None,
     }]);
 
     let results = verify_state(&desired, &observed);
@@ -83,6 +85,8 @@ fn verify_volume_accepts_loaded_unit() {
         unit_name: "gamma-volume.service".to_string(),
         active_state: UnitActiveState::Inactive,
         enabled_state: EnabledState::Disabled,
+        load_state: None,
+        result: None,
     }]);
 
     let results = verify_state(&desired, &observed);
@@ -169,6 +173,8 @@ fn verify_mount_requires_active_unit_and_mounted_target() {
         unit_name: "var-lib-immich-media.mount".to_string(),
         active_state: UnitActiveState::Active,
         enabled_state: EnabledState::Enabled,
+        load_state: None,
+        result: None,
     }]);
 
     let temp = std::env::temp_dir().join(format!(
@@ -237,6 +243,8 @@ fn render_automount_unit_and_verify_active_automount() {
         unit_name: "srv-immich-media.automount".to_string(),
         active_state: UnitActiveState::Active,
         enabled_state: EnabledState::Enabled,
+        load_state: None,
+        result: None,
     }]);
 
     let rendered_automount = render_automount_unit(&mount).expect("automount unit");
@@ -305,11 +313,15 @@ fn verify_automount_backed_mount_accepts_inactive_mount_when_automount_is_active
             unit_name: "srv-immich-media.mount".to_string(),
             active_state: UnitActiveState::Inactive,
             enabled_state: EnabledState::Enabled,
+            load_state: None,
+            result: None,
         },
         ObservedUnit {
             unit_name: "srv-immich-media.automount".to_string(),
             active_state: UnitActiveState::Active,
             enabled_state: EnabledState::Enabled,
+            load_state: None,
+            result: None,
         },
     ]);
 
@@ -363,6 +375,8 @@ fn verify_automount_backed_mount_accepts_missing_mount_unit_when_automount_is_ac
         unit_name: "srv-immich-media.automount".to_string(),
         active_state: UnitActiveState::Active,
         enabled_state: EnabledState::Enabled,
+        load_state: None,
+        result: None,
     }]);
 
     let results = verify_state(&desired, &observed);
@@ -566,6 +580,8 @@ fn convergence_status_classifies_repeated_failure_and_honors_retry_budget() {
         unit_name: "alpha.service".to_string(),
         active_state: UnitActiveState::Inactive,
         enabled_state: EnabledState::Enabled,
+        load_state: None,
+        result: None,
     }]);
     let verification_results = verify_state(&desired, &observed);
     let history = vec![
@@ -592,6 +608,8 @@ fn convergence_status_classifies_blocked_and_success_cases() {
         unit_name: "alpha.service".to_string(),
         active_state: UnitActiveState::Inactive,
         enabled_state: EnabledState::Enabled,
+        load_state: None,
+        result: None,
     }]);
     let blocked_history = vec![build_retry_observation(
         1,
@@ -608,6 +626,8 @@ fn convergence_status_classifies_blocked_and_success_cases() {
         unit_name: "alpha.service".to_string(),
         active_state: UnitActiveState::Active,
         enabled_state: EnabledState::Enabled,
+        load_state: None,
+        result: None,
     }]);
     let success_history = vec![build_retry_observation(
         1,
@@ -658,16 +678,22 @@ fn verify_socket_activated_service_inactive_passes_when_socket_is_active() {
             unit_name: "traefik.service".to_string(),
             active_state: UnitActiveState::Inactive,
             enabled_state: EnabledState::Enabled,
+            load_state: None,
+            result: None,
         },
         ObservedUnit {
             unit_name: "http.socket".to_string(),
             active_state: UnitActiveState::Active,
             enabled_state: EnabledState::Enabled,
+            load_state: None,
+            result: None,
         },
         ObservedUnit {
             unit_name: "https.socket".to_string(),
             active_state: UnitActiveState::Active,
             enabled_state: EnabledState::Enabled,
+            load_state: None,
+            result: None,
         },
     ]);
 
@@ -695,11 +721,15 @@ fn verify_socket_activated_service_failed_state_still_fails() {
             unit_name: "traefik.service".to_string(),
             active_state: UnitActiveState::Failed,
             enabled_state: EnabledState::Enabled,
+            load_state: None,
+            result: None,
         },
         ObservedUnit {
             unit_name: "http.socket".to_string(),
             active_state: UnitActiveState::Active,
             enabled_state: EnabledState::Enabled,
+            load_state: None,
+            result: None,
         },
     ]);
 
@@ -723,11 +753,15 @@ fn verify_socket_activated_service_inactive_socket_inactive_fails() {
             unit_name: "traefik.service".to_string(),
             active_state: UnitActiveState::Inactive,
             enabled_state: EnabledState::Enabled,
+            load_state: None,
+            result: None,
         },
         ObservedUnit {
             unit_name: "http.socket".to_string(),
             active_state: UnitActiveState::Inactive,
             enabled_state: EnabledState::Enabled,
+            load_state: None,
+            result: None,
         },
     ]);
 
@@ -810,16 +844,22 @@ fn socket_target_resolution_honours_drop_in_overrides_with_last_assignment_winni
             unit_name: "frontend.service".to_string(),
             active_state: UnitActiveState::Inactive,
             enabled_state: EnabledState::Enabled,
+            load_state: None,
+            result: None,
         },
         ObservedUnit {
             unit_name: "frontend-api.service".to_string(),
             active_state: UnitActiveState::Inactive,
             enabled_state: EnabledState::Enabled,
+            load_state: None,
+            result: None,
         },
         ObservedUnit {
             unit_name: "frontend.socket".to_string(),
             active_state: UnitActiveState::Active,
             enabled_state: EnabledState::Enabled,
+            load_state: None,
+            result: None,
         },
     ]);
 
@@ -878,11 +918,15 @@ fn socket_target_resolution_empty_assignment_resets_to_default_stem_service() {
             unit_name: "frontend.service".to_string(),
             active_state: UnitActiveState::Inactive,
             enabled_state: EnabledState::Enabled,
+            load_state: None,
+            result: None,
         },
         ObservedUnit {
             unit_name: "frontend.socket".to_string(),
             active_state: UnitActiveState::Active,
             enabled_state: EnabledState::Enabled,
+            load_state: None,
+            result: None,
         },
     ]);
 
@@ -942,6 +986,8 @@ fn desired_template_without_instances_is_not_verified_and_converges() {
         unit_name: "alpha.service".to_string(),
         active_state: UnitActiveState::Active,
         enabled_state: EnabledState::Enabled,
+        load_state: None,
+        result: None,
     }]);
 
     let results = verify_state(&desired, &observed);
@@ -951,4 +997,267 @@ fn desired_template_without_instances_is_not_verified_and_converges() {
     let history = vec![build_retry_observation(1, &results)];
     let convergence = evaluate_convergence(&desired, &observed, &history, 3);
     assert_eq!(convergence.status, ConvergenceStatus::Success);
+}
+
+// ── On-demand units (unit-activation) ──
+
+fn unit_source(name: &str, quadlet_type: QuadletType, contents: &str) -> Workload {
+    Workload {
+        name: name.split('.').next().unwrap_or(name).to_string(),
+        quadlet_type,
+        quadlet_contents: contents.to_string(),
+        systemd_unit_name: name.to_string(),
+        enabled_state: EnabledState::Enabled,
+        restart_policy: RestartPolicy::Always,
+    }
+}
+
+fn on_demand(units: &[Workload]) -> Vec<String> {
+    core_ops::core::verify::on_demand_workload_units(units)
+        .into_iter()
+        .collect()
+}
+
+const ONESHOT: &str = "[Container]\nImage=alpine\n\n[Service]\nType=oneshot\n";
+const MARKED: &str =
+    "[Container]\nImage=alpine\n\n[Service]\nType=oneshot\n\n[X-CoreOps]\nActivation=on-demand\n";
+
+#[test]
+fn timer_names_its_service() {
+    let units = [
+        unit_source("site-fetch.container", QuadletType::Container, ONESHOT),
+        unit_source(
+            "site-fetch.timer",
+            QuadletType::Timer,
+            "[Timer]\nOnActiveSec=1d\nUnit=site-fetch.service\n",
+        ),
+    ];
+    assert_eq!(on_demand(&units), vec!["site-fetch.service"]);
+}
+
+#[test]
+fn timer_without_unit_targets_its_same_stem_service() {
+    let units = [
+        unit_source("backup.container", QuadletType::Container, ONESHOT),
+        unit_source("backup.timer", QuadletType::Timer, "[Timer]\nOnCalendar=daily\n"),
+    ];
+    assert_eq!(on_demand(&units), vec!["backup.service"]);
+}
+
+#[test]
+fn path_unit_names_its_service_with_spaces_around_the_equals_sign() {
+    let units = [
+        unit_source("import.container", QuadletType::Container, ONESHOT),
+        unit_source(
+            "inbox.path",
+            QuadletType::Path,
+            "[Path]\nPathChanged=/srv/inbox\nUnit = import.service\n",
+        ),
+    ];
+    assert_eq!(on_demand(&units), vec!["import.service"]);
+}
+
+#[test]
+fn explicit_marker_makes_a_container_on_demand() {
+    let units = [unit_source("site-deploy.container", QuadletType::Container, MARKED)];
+    assert_eq!(on_demand(&units), vec!["site-deploy.service"]);
+}
+
+#[test]
+fn template_timer_makes_nothing_on_demand() {
+    let units = [
+        unit_source("backup.container", QuadletType::Container, ONESHOT),
+        unit_source("backup@.timer", QuadletType::Timer, "[Timer]\nOnCalendar=daily\n"),
+    ];
+    assert!(on_demand(&units).is_empty());
+}
+
+#[test]
+fn timer_target_outside_desired_state_is_ignored() {
+    let units = [
+        unit_source("site-fetch.container", QuadletType::Container, ONESHOT),
+        unit_source(
+            "site-fetch.timer",
+            QuadletType::Timer,
+            "[Timer]\nUnit=site-build@main.service\n",
+        ),
+    ];
+    assert!(on_demand(&units).is_empty());
+}
+
+#[test]
+fn unit_outside_the_timer_section_does_not_count() {
+    let units = [
+        unit_source("backup.container", QuadletType::Container, ONESHOT),
+        unit_source("other.container", QuadletType::Container, ONESHOT),
+        // `Unit=` under [Install] is not the timer target, so the default
+        // `<stem>.service` applies.
+        unit_source(
+            "backup.timer",
+            QuadletType::Timer,
+            "[Timer]\nOnCalendar=daily\n\n[Install]\nUnit=other.service\n",
+        ),
+    ];
+    assert_eq!(on_demand(&units), vec!["backup.service"]);
+}
+
+#[test]
+fn commented_out_unit_does_not_count() {
+    let units = [
+        unit_source("backup.container", QuadletType::Container, ONESHOT),
+        unit_source("other.container", QuadletType::Container, ONESHOT),
+        unit_source(
+            "backup.timer",
+            QuadletType::Timer,
+            "[Timer]\n# Unit=other.service\n; Unit=other.service\nOnCalendar=daily\n",
+        ),
+    ];
+    assert_eq!(on_demand(&units), vec!["backup.service"]);
+}
+
+#[test]
+fn last_unit_assignment_wins() {
+    let units = [
+        unit_source("first.container", QuadletType::Container, ONESHOT),
+        unit_source("second.container", QuadletType::Container, ONESHOT),
+        unit_source(
+            "jobs.timer",
+            QuadletType::Timer,
+            "[Timer]\nUnit=first.service\nUnit=second.service\n",
+        ),
+    ];
+    assert_eq!(on_demand(&units), vec!["second.service"]);
+}
+
+#[test]
+fn marker_on_a_template_container_has_no_effect() {
+    let units = [unit_source("site-build@.container", QuadletType::Container, MARKED)];
+    assert!(on_demand(&units).is_empty());
+}
+
+fn on_demand_unit(state: UnitActiveState, load: &str, result: Option<&str>) -> ObservedUnit {
+    ObservedUnit {
+        unit_name: "site-fetch.service".to_string(),
+        active_state: state,
+        enabled_state: EnabledState::Disabled,
+        load_state: Some(load.to_string()),
+        result: result.map(str::to_string),
+    }
+}
+
+fn verify_site_fetch(contents: &str, unit: ObservedUnit) -> VerificationResult {
+    let desired = desired_state(vec![unit_source(
+        "site-fetch.container",
+        QuadletType::Container,
+        contents,
+    )]);
+    let results = verify_state(&desired, &observed_state(vec![unit]));
+    assert_eq!(results.len(), 1, "{results:?}");
+    results.into_iter().next().unwrap()
+}
+
+#[test]
+fn on_demand_unit_inactive_after_success_passes() {
+    let result = verify_site_fetch(
+        MARKED,
+        on_demand_unit(UnitActiveState::Inactive, "loaded", Some("success")),
+    );
+    assert_eq!(result.status, VerificationStatus::Success, "{result:?}");
+}
+
+#[test]
+fn on_demand_unit_running_passes() {
+    // `activating` maps to Inactive in observation.
+    let result = verify_site_fetch(
+        MARKED,
+        on_demand_unit(UnitActiveState::Inactive, "loaded", Some("success")),
+    );
+    assert_eq!(result.status, VerificationStatus::Success, "{result:?}");
+    let result = verify_site_fetch(
+        MARKED,
+        on_demand_unit(UnitActiveState::Active, "loaded", Some("success")),
+    );
+    assert_eq!(result.status, VerificationStatus::Success, "{result:?}");
+}
+
+#[test]
+fn on_demand_unit_with_failed_last_run_fails() {
+    let result = verify_site_fetch(
+        MARKED,
+        on_demand_unit(UnitActiveState::Failed, "loaded", Some("exit-code")),
+    );
+    assert_eq!(result.status, VerificationStatus::Failure);
+    assert_eq!(result.details.as_deref(), Some("last run failed: exit-code"));
+}
+
+#[test]
+fn on_demand_unit_not_loaded_fails_as_not_found() {
+    let result = verify_site_fetch(
+        MARKED,
+        on_demand_unit(UnitActiveState::Inactive, "not-found", Some("success")),
+    );
+    assert_eq!(result.status, VerificationStatus::Failure);
+    assert_eq!(result.details.as_deref(), Some("unit not found"));
+}
+
+#[test]
+fn ordinary_container_inactive_after_success_still_fails() {
+    let result = verify_site_fetch(
+        ONESHOT,
+        on_demand_unit(UnitActiveState::Inactive, "loaded", Some("success")),
+    );
+    assert_eq!(result.status, VerificationStatus::Failure);
+    assert_eq!(result.details.as_deref(), Some("unit not active: Inactive"));
+}
+
+#[test]
+fn reconcile_apply_does_not_recover_a_failed_on_demand_unit() {
+    use core_ops::core::reconcile::{reconcile_apply, ReconcileDependencies};
+    use core_ops::core::types::{PlanActionType, RunStatus};
+    use std::cell::RefCell;
+
+    let desired = desired_state(vec![unit_source(
+        "site-deploy.container",
+        QuadletType::Container,
+        MARKED,
+    )]);
+    let mut observed = observed_state(vec![ObservedUnit {
+        unit_name: "site-deploy.service".to_string(),
+        active_state: UnitActiveState::Failed,
+        enabled_state: EnabledState::Disabled,
+        load_state: Some("loaded".to_string()),
+        result: Some("exit-code".to_string()),
+    }]);
+    observed.workloads = desired.workloads.clone();
+    let applied = RefCell::new(Vec::new());
+    let deps = ReconcileDependencies {
+        restart_template_instances: false,
+        load_desired: &|| Ok(desired.clone()),
+        read_observed: &|_| Ok(observed.clone()),
+        apply_plan: &|plan, _| {
+            applied.borrow_mut().extend(plan.actions.clone());
+            Ok(())
+        },
+    };
+
+    let result = reconcile_apply(&deps).expect("reconcile");
+
+    assert!(
+        !result
+            .plan
+            .actions
+            .iter()
+            .any(|action| action.action_type == PlanActionType::StartUnit),
+        "{:?}",
+        result.plan.actions
+    );
+    assert!(applied.borrow().is_empty(), "{:?}", applied.borrow());
+    assert_eq!(result.run.status, RunStatus::Failure);
+    let failure = result
+        .verification_results
+        .iter()
+        .find(|r| r.target == "site-deploy.container")
+        .expect("verification result");
+    assert_eq!(failure.status, VerificationStatus::Failure);
+    assert_eq!(failure.details.as_deref(), Some("last run failed: exit-code"));
 }

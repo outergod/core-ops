@@ -10,6 +10,7 @@ use crate::core::types::{
     UnitDependencyMode, Workload,
 };
 use crate::core::unit::apply_service_mount_dependencies;
+use crate::core::verify::ON_DEMAND_ACTIVATION;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EvaluationOutput {
@@ -271,6 +272,9 @@ pub fn evaluate_desired_state(
         }
     }
 
+    for artifact in &artifacts {
+        validate_activation_marker(artifact)?;
+    }
     let mount_declarations = collect_mount_declarations(input, &artifacts)?;
     let mount_dependencies = expand_mount_dependencies(input, &mount_declarations)?;
     let dependency_map: BTreeMap<&str, ServiceDependencyEdit> = mount_dependencies
@@ -855,6 +859,28 @@ fn validate_x_coreops_keys(
         }
     }
     Ok(MountVerificationMode::UnitAndPath)
+}
+
+/// unit-activation/Activation marker validation. Other `[X-CoreOps]` keys
+/// in quadlets keep their current handling.
+fn validate_activation_marker(artifact: &EvaluatedArtifact) -> Result<(), EvaluationError> {
+    let Some(value) = section_value(&parse_sections(&artifact.contents), "X-CoreOps", "Activation")
+    else {
+        return Ok(());
+    };
+    if artifact.quadlet_type != QuadletType::Container {
+        return Err(EvaluationError::new(format!(
+            "X-CoreOps Activation is supported only in .container quadlets: {}",
+            artifact.name
+        )));
+    }
+    if value != ON_DEMAND_ACTIVATION {
+        return Err(EvaluationError::new(format!(
+            "unsupported X-CoreOps Activation value in {}: {}",
+            artifact.name, value
+        )));
+    }
+    Ok(())
 }
 
 fn split_csv(value: &str) -> Vec<String> {

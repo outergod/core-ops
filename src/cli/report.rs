@@ -1,6 +1,6 @@
 use crate::core::planner::{
     dependency_edges_for_object, dependent_refs, direct_prerequisite_refs, managed_object_ref,
-    object_kind_by_id,
+    object_kind_by_id, ON_DEMAND_REASON_PREFIX,
 };
 use crate::core::release_governance::{GovernanceResult, GovernanceStatus, ReleaseIntent};
 use crate::core::types::{
@@ -2527,11 +2527,15 @@ fn short_label(entry: &PlanEntry) -> &'static str {
 fn full_cause_line(entry: &PlanEntry) -> Option<String> {
     let cause = entry.causes.first()?;
     match entry.action {
+        // operator-output/Plan line for a failed on-demand unit.
+        PlanEntryAction::NoOp => (cause.kind == CauseKind::RuntimeVariance)
+            .then(|| cause.summary.strip_prefix(ON_DEMAND_REASON_PREFIX))
+            .flatten()
+            .map(|failure| format!("{failure}; on-demand units are not started by core-ops")),
         PlanEntryAction::Create
         | PlanEntryAction::Update
         | PlanEntryAction::Replace
         | PlanEntryAction::Delete
-        | PlanEntryAction::NoOp
         | PlanEntryAction::Skipped => None,
         PlanEntryAction::Recover => Some(cause.summary.clone()),
         PlanEntryAction::Restart => Some(

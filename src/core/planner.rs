@@ -14,7 +14,10 @@ use crate::core::types::{
 };
 use crate::core::unit::{is_template_unit_file, systemd_unit_for_quadlet_file};
 use crate::core::validation::{detect_semantic_dependency_cycle, validate_desired_state};
-use crate::core::verify::{effective_socket_target_service, socket_accepts_connections};
+use crate::core::verify::{
+    effective_socket_target_service, on_demand_units, on_demand_workload_units,
+    socket_accepts_connections, ON_DEMAND_FAILURE_PREFIX,
+};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
@@ -144,9 +147,15 @@ pub fn plan_with_instance_restarts(
         }
     }
 
-    // Activation guard (unit-activation/Template activation guard): whichever
-    // rule scheduled it, a template unit is never started, stopped or restarted.
-    actions.retain(|action| !is_template_activation(action));
+    // Activation guards (unit-activation/Template activation guard and
+    // On-demand activation guard): whichever rule scheduled it, a template
+    // unit is never started, stopped or restarted, and an on-demand unit is
+    // never started or restarted, except when the socket service pass starts
+    // it again after this plan stopped it.
+    let on_demand = on_demand_workload_units(&desired.workloads);
+    actions.retain(|action| {
+        !is_template_activation(action) && !is_on_demand_activation(action, &on_demand)
+    });
 
     // Opt-in instance restarts run after every write and reload.
     for template in instance_dispositions.keys() {
@@ -389,6 +398,17 @@ fn is_template_activation(action: &PlanAction) -> bool {
         action.action_type,
         PlanActionType::StartUnit | PlanActionType::RestartUnit | PlanActionType::StopUnit
     ) && is_template_unit_file(&systemd_unit_for_quadlet_file(&action.target))
+}
+
+fn is_on_demand_activation(action: &PlanAction, on_demand: &BTreeSet<String>) -> bool {
+    matches!(
+        action.action_type,
+        PlanActionType::StartUnit | PlanActionType::RestartUnit
+    ) && on_demand.contains(&systemd_unit_for_quadlet_file(&action.target))
+        && !action
+            .preconditions
+            .iter()
+            .any(|condition| condition.starts_with(SOCKET_SERVICE_PRECONDITION))
 }
 
 /// What happens to each running template instance: `stop` for a removed
@@ -728,6 +748,7 @@ pub fn plan_deterministic_reconciliation_with_runtime(
         .filter(|result| result.status == VerificationStatus::Failure)
         .map(|result| (result.target.as_str(), result.details.as_deref()))
         .collect::<BTreeMap<_, _>>();
+    let on_demand = on_demand_objects(desired);
     let desired_ids = ordered_desired_ids(&graph);
     let mut actions = Vec::new();
     for object_id in desired_ids {
@@ -750,23 +771,34 @@ pub fn plan_deterministic_reconciliation_with_runtime(
             DeterministicActionClass::Create
         } else if actual_object != Some(desired_object) {
             DeterministicActionClass::Update
-        } else if runtime_variance.is_some() {
+        } else if runtime_variance.is_some() && !on_demand.contains(&object_id) {
             DeterministicActionClass::Recover
         } else {
             DeterministicActionClass::NoOp
         };
-        actions.push(DeterministicPlannedAction {
-            template_instances: Vec::new(),
-            activated_service: None,
-            object_id: object_id.clone(),
-            classification,
-            reason: action_reason(
+        // unit-activation/On-demand unit health: a failed on-demand unit is
+        // never recovered, so it stays no_op and names its failed run.
+        let reason = match runtime_variance {
+            Some(details)
+                if classification == DeterministicActionClass::NoOp
+                    && on_demand.contains(&object_id) =>
+            {
+                on_demand_failure_reason(details)
+            }
+            _ => action_reason(
                 desired_object,
                 applied_object,
                 actual_object,
                 &dependency_context,
                 runtime_variance,
             ),
+        };
+        actions.push(DeterministicPlannedAction {
+            template_instances: Vec::new(),
+            activated_service: None,
+            object_id: object_id.clone(),
+            classification,
+            reason,
             dependency_context,
             semantic_diff: semantic_diff(desired_object, actual_object, applied_object),
         });
@@ -777,10 +809,13 @@ pub fn plan_deterministic_reconciliation_with_runtime(
         .map(|action| (action.object_id.clone(), action.classification.clone()))
         .collect::<BTreeMap<_, _>>();
     // Templates are exempt from both dependency-driven restart rules; their
-    // running instances are reported as instance dispositions instead.
+    // running instances are reported as instance dispositions instead. So are
+    // on-demand units, which the executable plan never restarts
+    // (reconciliation/On-demand units get no restart classification).
     for action in &mut actions {
         if action.classification != DeterministicActionClass::NoOp
             || is_template_unit_file(&action.object_id)
+            || on_demand.contains(&action.object_id)
         {
             continue;
         }
@@ -815,6 +850,7 @@ pub fn plan_deterministic_reconciliation_with_runtime(
     for action in &mut actions {
         if action.classification != DeterministicActionClass::NoOp
             || is_template_unit_file(&action.object_id)
+            || on_demand.contains(&action.object_id)
         {
             continue;
         }
@@ -848,9 +884,18 @@ pub fn plan_deterministic_reconciliation_with_runtime(
     }
 
     for action in &actions {
-        if action.classification != DeterministicActionClass::Recover {
-            continue;
-        }
+        // A failed on-demand unit is reported, never acted on
+        // (reconciliation/Failed on-demand unit drift record).
+        let auto_action = match action.classification {
+            DeterministicActionClass::Recover => true,
+            DeterministicActionClass::NoOp
+                if on_demand.contains(&action.object_id)
+                    && runtime_variance_by_object.contains_key(action.object_id.as_str()) =>
+            {
+                false
+            }
+            _ => continue,
+        };
         if drift_records
             .iter()
             .any(|record| record.object_id == action.object_id)
@@ -861,7 +906,7 @@ pub fn plan_deterministic_reconciliation_with_runtime(
             object_id: action.object_id.clone(),
             category: crate::core::types::DriftCategory::RuntimeVariance,
             comparison_basis: "runtime_verification".to_string(),
-            auto_action: true,
+            auto_action,
             attention_required: true,
             details: action.reason.clone(),
         });
@@ -880,6 +925,49 @@ pub fn plan_deterministic_reconciliation_with_runtime(
         drift_records,
         graph,
     })
+}
+
+/// Object ids of the desired snapshot's on-demand containers
+/// (unit-activation/On-demand unit recognition), resolved from the same
+/// unit names, quadlet types and contents as the executable plan.
+fn on_demand_objects(desired: &NormalizedSnapshot) -> BTreeSet<String> {
+    let units = desired.objects.iter().filter_map(|object| {
+        let fields = &object.material_fields;
+        let quadlet_type: &'static QuadletType = match fields.get("quadlet_type")?.as_str() {
+            "container" => &QuadletType::Container,
+            "timer" => &QuadletType::Timer,
+            "path" => &QuadletType::Path,
+            _ => return None,
+        };
+        Some((
+            fields.get("unit_name")?.as_str(),
+            quadlet_type,
+            fields.get("contents")?.as_str(),
+        ))
+    });
+    let runtime_units = on_demand_units(units);
+    desired
+        .objects
+        .iter()
+        .filter(|object| {
+            object.material_fields.get("quadlet_type").map(String::as_str) == Some("container")
+                && runtime_units.contains(&systemd_unit_for_quadlet_file(&object.object_id))
+        })
+        .map(|object| object.object_id.clone())
+        .collect()
+}
+
+/// Reason prefix of a failed on-demand unit's `no_op` entry
+/// (`on-demand unit's last run failed: exit-code`).
+pub const ON_DEMAND_REASON_PREFIX: &str = "on-demand unit's ";
+
+/// Plan reason of a failed on-demand unit, from its verification detail.
+fn on_demand_failure_reason(details: &str) -> String {
+    if details.starts_with(ON_DEMAND_FAILURE_PREFIX) {
+        format!("{ON_DEMAND_REASON_PREFIX}{details}")
+    } else {
+        format!("{ON_DEMAND_REASON_PREFIX}verification failed: {details}")
+    }
 }
 
 /// A socket never triggers a dependent's restart: the executable plan only
