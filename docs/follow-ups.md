@@ -191,6 +191,13 @@ Correctness:
   old service is stopped (socket-restart-sequence follow-up b).
 - Explain reports `failed` for containers that do not exist yet
   (operator-output D10).
+- `init --force` with a different repository or ref resets the state to
+  never-run (`write_init_state` → `persist_never_run_state`), dropping the
+  last applied revision. The next apply finds managed objects but no last
+  applied revision, so `classify_apply_run_display_state` labels it
+  `(recovery from failed initial apply)` although the earlier apply
+  converged. Seen in every VM scenario that re-inits with `force: true`
+  (e.g. `accepted-native-service-units`, apply-v2 and apply-v3).
 - `release-metadata.json` hardcodes the gate status `passed`, and the merged
   release download keeps only one architecture's copy (distribution D5).
 - The release job treats any `gh release view` error (auth, network) as a
