@@ -178,16 +178,6 @@ Correctness:
   (reconciliation D22). Relatedly, an inactive socket-activated consumer
   reports `restarted` without a restart (operator-output D17; contradicts
   014 FR-005/SC-003).
-- A socket change classifies its socket-activated container as `restart`
-  ("dependency changed: socket/<stem>.socket"), and apply reports it
-  `restarted` and counts `1 restart`, but the executable plan never restarts
-  it: the socket restart sequence stops and starts an active service
-  (`activated_service` on the socket entry) and leaves an inactive one alone.
-  Plan therefore contradicts itself for an active service, and misreports an
-  inactive one (seen in the `accepted-socket-restart-*` VM runs). Proposed fix:
-  a socket dependency is no restart trigger for the service that socket
-  activates; the container entry is `no_op` unless its own file changed, and
-  the scenarios assert no `container/frontend.container` restart line.
 - A socket drop-in removed from desired state is never observed or removed
   (socket-restart-sequence D7: needs a drop-in ownership model).
 - Socket restart activation race: a connection re-activates the service

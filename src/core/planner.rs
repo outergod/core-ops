@@ -880,24 +880,30 @@ pub fn plan_deterministic_reconciliation_with_runtime(
     })
 }
 
+/// A socket never triggers a dependent's restart: the executable plan only
+/// stops and starts the service a socket activates, reported on the socket's
+/// own entry. The socket edge stays in the graph for ordering and blocking.
 fn restart_trigger_dependency(
     dependency_context: &[String],
     changed_by_object: &BTreeMap<String, DeterministicActionClass>,
 ) -> Option<String> {
-    dependency_context.iter().find_map(|dependency| {
-        changed_by_object
-            .get(dependency)
-            .and_then(|classification| {
-                matches!(
-                    classification,
-                    DeterministicActionClass::Create
-                        | DeterministicActionClass::Update
-                        | DeterministicActionClass::Replace
-                        | DeterministicActionClass::Restart
-                )
-                .then(|| dependency.clone())
-            })
-    })
+    dependency_context
+        .iter()
+        .filter(|dependency| !dependency.ends_with(".socket"))
+        .find_map(|dependency| {
+            changed_by_object
+                .get(dependency)
+                .and_then(|classification| {
+                    matches!(
+                        classification,
+                        DeterministicActionClass::Create
+                            | DeterministicActionClass::Update
+                            | DeterministicActionClass::Replace
+                            | DeterministicActionClass::Restart
+                    )
+                    .then(|| dependency.clone())
+                })
+        })
 }
 
 pub fn plan_rollback_reconciliation(

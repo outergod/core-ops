@@ -213,6 +213,7 @@ impl Drop for PathGuard {
 const MARKER: &str = "# managed-by: core-ops\n";
 const TRAEFIK_V1: &str = "[Socket]\nListenStream=8080\n";
 const TRAEFIK_V2: &str = "[Socket]\nListenStream=127.0.0.1:8080\n";
+const TRAEFIK_CONTAINER: &str = "[Container]\nImage=docker.io/library/traefik:v3\n\n[Unit]\nAfter=traefik.socket\n\n[Service]\nSockets=traefik.socket\n";
 
 /// A host whose `traefik.socket` is managed with `TRAEFIK_V1`, and whose
 /// `systemctl` logs every call and reports `traefik.service` in
@@ -348,7 +349,8 @@ fn apply_restarts_only_the_socket_when_its_service_is_inactive() {
 }
 
 /// Runs a live `core-ops apply` of a source repository whose
-/// `traefik.socket` listens on `TRAEFIK_V2`.
+/// `traefik.socket` listens on `TRAEFIK_V2`, next to an unchanged
+/// socket-activated `traefik.container` that is already on the host.
 fn live_apply(
     host: &SocketHost,
 ) -> (
@@ -363,6 +365,10 @@ fn live_apply(
     let svc = repo.join("services/traefik/systemd");
     fs::create_dir_all(&svc).expect("service dir");
     fs::write(svc.join("traefik.socket"), TRAEFIK_V2).expect("socket");
+    let quadlet = repo.join("services/traefik/quadlet");
+    fs::create_dir_all(&quadlet).expect("quadlet dir");
+    fs::write(quadlet.join("traefik.container"), TRAEFIK_CONTAINER).expect("container");
+    fs::write(host.quadlets.join("traefik.container"), TRAEFIK_CONTAINER).expect("host container");
     fs::create_dir_all(repo.join("hosts/example-host")).expect("hosts");
     fs::write(
         repo.join("hosts/example-host/host.yaml"),
@@ -421,9 +427,22 @@ fn live_apply_reports_the_restart_sequence_on_the_socket_entry() {
     let start = log.iter().position(|l| l == "start traefik.service").expect("start");
     assert!(stop < restart && restart < start, "{log:?}");
 
+    // The unchanged socket-activated container is not reported as restarted
+    // (quadlet-artifacts/Socket changes restart no dependents).
+    assert!(
+        transcript.contains("\n1 update • 1 unchanged\n"),
+        "{transcript}"
+    );
     let machine: serde_json::Value =
         serde_json::from_str(&output.machine_report).expect("json");
     assert_eq!(machine["summary"]["changed_count"], 1, "{machine}");
+    let events = machine["events"].as_array().expect("events");
+    assert!(
+        !events.iter().any(|event| {
+            event["object"]["name"] == "traefik.container" && event["state"] == "restarted"
+        }),
+        "{machine}"
+    );
 }
 
 #[test]

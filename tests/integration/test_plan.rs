@@ -1910,3 +1910,50 @@ fn plan_has_no_activated_service_for_an_accepting_socket() {
     assert!(entry.get("activated_service").is_none(), "{machine}");
     assert!(!summary.contains("will be stopped for the socket change"), "{summary}");
 }
+
+// ── Socket changes restart no dependents (quadlet-artifacts) ──
+
+/// Plans a change of `app.socket` whose unchanged `app.container` names it in
+/// `Sockets=` and `After=`, with `app.socket` listening and `app.service` in
+/// the given runtime state.
+fn plan_socket_change_with_unchanged_consumer(
+    service: ObservedUnit,
+) -> (serde_json::Value, String) {
+    let app = unit_file(
+        "app.container",
+        QuadletType::Container,
+        "[Container]\nImage=a\n[Unit]\nAfter=app.socket\n[Service]\nSockets=app.socket\n",
+    );
+    plan_with_units(
+        vec![socket_file("app.socket", SOCKET_V2), app.clone()],
+        vec![socket_file("app.socket", SOCKET_V1), app],
+        vec![active_unit("app.socket"), service],
+    )
+}
+
+fn assert_consumer_is_unchanged(machine: &serde_json::Value, summary: &str) {
+    assert_eq!(
+        entry_for(machine, "app.container")["action"],
+        "no_op",
+        "{machine}"
+    );
+    assert_eq!(machine["summary"]["changed_count"], 1, "{machine}");
+    assert!(!summary.contains("[↻]"), "{summary}");
+}
+
+#[test]
+fn socket_change_while_its_service_runs_leaves_the_consumer_unchanged() {
+    let (machine, summary) = plan_socket_change_with_unchanged_consumer(active_unit("app.service"));
+    assert_consumer_is_unchanged(&machine, &summary);
+    assert_eq!(
+        entry_for(&machine, "app.socket")["activated_service"],
+        stop_start("app.service")
+    );
+}
+
+#[test]
+fn socket_change_while_its_service_is_inactive_leaves_the_consumer_unchanged() {
+    let (machine, summary) =
+        plan_socket_change_with_unchanged_consumer(inactive_unit("app.service"));
+    assert_consumer_is_unchanged(&machine, &summary);
+}
