@@ -1564,3 +1564,25 @@ fn accept_reset_in_a_drop_in_restores_the_service_bracket() {
         ]
     );
 }
+
+#[test]
+fn template_socket_drop_in_change_never_brackets_a_shared_service() {
+    let shared = container("shared.container", APP_V1);
+    let template = socket("app@.socket", "[Socket]\nListenStream=9\nService=shared.service\n");
+    let desired = desired_state(vec![
+        template.clone(),
+        dropin("app@.socket.d/10.conf", "[Socket]\nBacklog=2\n"),
+        shared.clone(),
+    ]);
+    let observed = with_unit(
+        observed_state(vec![
+            template,
+            dropin("app@.socket.d/10.conf", "[Socket]\nBacklog=1\n"),
+            shared,
+        ]),
+        "shared.service",
+        UnitActiveState::Active,
+    );
+    let plan = plan(&desired, &observed).expect("plan");
+    assert!(activation_targets(&plan).is_empty(), "{:?}", actions_of(&plan));
+}

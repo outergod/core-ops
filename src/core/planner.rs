@@ -250,7 +250,10 @@ fn socket_restart_sequence(
     // Services those sockets activate, resolved on desired state, in the
     // plan order of their first carrier. An accepting socket activates no
     // shared service (quadlet-artifacts/Accepting sockets activate no shared
-    // service), so it only gets its own start or restart.
+    // service), so it only gets its own start or restart. A template socket
+    // is never started, so it brackets nothing either: the activation guard
+    // would drop its socket action but keep a stop and start of a
+    // non-template `Service=` target.
     let created_sockets: HashSet<&str> = diffs
         .iter()
         .filter(|diff| diff.kind == DiffKind::Add && diff_type(diff) == Some(QuadletType::Socket))
@@ -263,7 +266,9 @@ fn socket_restart_sequence(
         }) else {
             continue;
         };
-        if socket_accepts_connections(workload, &desired.workloads) {
+        if is_template_unit_file(socket)
+            || socket_accepts_connections(workload, &desired.workloads)
+        {
             continue;
         }
         let service = effective_socket_target_service(workload, &desired.workloads);

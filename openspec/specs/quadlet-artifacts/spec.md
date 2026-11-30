@@ -281,6 +281,10 @@ When a socket is created, or an existing socket's base unit changes or one of it
 - **WHEN** `alpha.socket` and `alpha.socket.d/10-listen.conf` are both newly added to desired state
 - **THEN** the plan starts or restarts `alpha.socket` exactly once
 
+#### Scenario: Template socket names a shared service
+- **WHEN** a drop-in under `app@.socket.d/` changes, `app@.socket` sets `Service=shared.service`, and `shared.service` is active
+- **THEN** the plan contains no start, stop or restart of `app@.socket` or `shared.service`
+
 ### Requirement: Socket restart ordering
 When the plan starts or restarts sockets under Socket start and restart sequence, each stop of a service those sockets activate SHALL precede those socket starts and restarts. Each start or restart of that service, whether from that sequence, from Socket-activated containers or from its container's own diff, SHALL be emitted once, after all diff actions and before config-driven restarts.
 

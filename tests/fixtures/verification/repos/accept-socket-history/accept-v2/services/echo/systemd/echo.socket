@@ -1,0 +1,9 @@
+[Unit]
+Description=Accept regression scenario socket (one service instance per connection)
+
+[Socket]
+ListenStream=127.0.0.1:18091
+Accept=yes
+
+[Install]
+WantedBy=sockets.target
