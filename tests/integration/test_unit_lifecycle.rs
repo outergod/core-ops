@@ -847,3 +847,58 @@ fn live_apply_reports_a_failed_reenable_on_the_timer_entry() {
         host.mutations()
     );
 }
+
+/// `systemctl enable` of a unit with `Alias=` links the alias name to the
+/// managed file. The link is not another managed unit: observing it would
+/// plan its stop, disable and removal on the next apply.
+#[test]
+fn alias_links_of_enabled_units_are_not_managed_units() {
+    use core_ops::io::observed::read_observed_state;
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let host = native_host("core_ops_enable_alias", &[], None);
+    let systemd = host.root.join("systemd");
+    let cases = [
+        (
+            "site-fetch.timer",
+            "fetch-alias.timer",
+            core_ops::core::types::QuadletType::Timer,
+            "[Timer]\nOnBootSec=1h\n\n[Install]\nWantedBy=timers.target\nAlias=fetch-alias.timer\n",
+        ),
+        (
+            "web.socket",
+            "web-alias.socket",
+            core_ops::core::types::QuadletType::Socket,
+            "[Socket]\nListenStream=80\n\n[Install]\nWantedBy=sockets.target\nAlias=web-alias.socket\n",
+        ),
+        (
+            "srv-data.mount",
+            "data-alias.mount",
+            core_ops::core::types::QuadletType::Mount,
+            "[Mount]\nWhat=tmpfs\nWhere=/srv/data\nType=tmpfs\n\n[Install]\nWantedBy=local-fs.target\nAlias=data-alias.mount\n",
+        ),
+    ];
+    let mut workloads = Vec::new();
+    for (unit, alias, quadlet_type, contents) in &cases {
+        fs::write(systemd.join(unit), format!("{MARKER}{contents}")).expect("unit");
+        std::os::unix::fs::symlink(systemd.join(unit), systemd.join(alias)).expect("alias");
+        workloads.push(Workload {
+            name: unit.rsplit_once('.').map_or(*unit, |(stem, _)| stem).to_string(),
+            quadlet_type: quadlet_type.clone(),
+            quadlet_contents: format!("{MARKER}{contents}"),
+            systemd_unit_name: unit.to_string(),
+            enabled_state: EnabledState::Enabled,
+            restart_policy: RestartPolicy::Always,
+        });
+    }
+    let desired = desired_with(workloads);
+
+    let observed = read_observed_state(&host.quadlets, Some(&desired), None).expect("observed");
+    for (_, alias, _, _) in &cases {
+        assert!(
+            !observed.workloads.iter().any(|w| w.systemd_unit_name == *alias),
+            "{alias} observed as a managed unit"
+        );
+    }
+    let plan = core_ops::core::planner::plan(&desired, &observed).expect("plan");
+    assert!(plan.actions.is_empty(), "{:?}", plan.actions);
+}

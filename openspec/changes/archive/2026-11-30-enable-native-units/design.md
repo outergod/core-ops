@@ -55,7 +55,7 @@ The template activation guard also drops `EnableUnit` and `DisableUnit` for temp
 
 ## Risks / Trade-offs
 
-- [The first apply after the upgrade enables units an operator deliberately left disabled] → The proposal calls this out. Such an operator should mask the unit (core-ops then leaves it alone) or remove the `[Install]` section.
+- [The first apply after the upgrade enables units an operator deliberately left disabled] → The proposal calls this out. Such an operator should remove the `[Install]` targets in the source. Masking is not an option for a unit core-ops writes to `/etc/systemd/system`: a plain `systemctl mask` fails because the file exists, and a `--runtime` mask in `/run` is shadowed by it (both checked on a VM).
 - [`reenable` drops links that an operator added by hand to a managed unit] → Accepted (see Non-Goals). The unit's file is the declaration.
 - [An `[Install]` that names a target which does not exist] → `systemctl enable` still creates the link and exits 0, the same as by hand.
 - [A mount with both an automount and `WantedBy=`] → Enabling mounts it at boot, which bypasses the automount. That follows the user's own `[Install]`, and core-ops does not second-guess it.
@@ -70,5 +70,5 @@ No source change is needed. On the first apply after the upgrade, every installa
 - **4 Explicit effects and failure**: enable and disable are explicit plan steps, and masked units are reported instead of being forced.
 - **5 Idempotence and convergence**: `reenable` is idempotent, and an enabled installable unit verifies with no further steps.
 - **8 Safe defaults**: enabling never starts a unit. Masks are never removed.
-- **9 Conservative public evolution**: removing "No unit enable or disable" changes behavior but no CLI, file format or schema, so the intent is minor. The proposal explains the upgrade effect.
+- **9 Conservative public evolution**: removing "No unit enable or disable" removes a contract operators could rely on: core-ops now enables units on upgrade and overrides a manual disable. No CLI, file format or schema changes, but by the release policy a removed contract is major. The proposal explains the upgrade effect, and removing `[Install]` targets is the opt-out.
 - **10 Tests define the contract**: unit and stub tests per rule, plus an accepted VM scenario with a reboot (task 5.2).

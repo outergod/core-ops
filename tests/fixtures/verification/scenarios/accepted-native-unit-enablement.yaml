@@ -1,11 +1,11 @@
 scenario_id: accepted-native-unit-enablement
 title: Native units with an [Install] section are enabled, survive a reboot, are re-enabled after a manual disable, and are disabled on removal
-description: A `ticker.timer` with `WantedBy=timers.target` drives an on-demand `ticker.container`. core-ops enables the timer on create, so the timer is active again after a reboot before any further apply. A later apply enables it again after a manual `systemctl disable`, and removing the timer disables it before its file is deleted, leaving no `timers.target.wants` link.
+description: A `ticker.timer` with `WantedBy=timers.target` and `Alias=ticker-alias.timer` drives an on-demand `ticker.container`. core-ops enables the timer on create, so the timer is active again after a reboot before any further apply. A later apply enables it again after a manual `systemctl disable`, and removing the timer disables it before its file is deleted, leaving no `timers.target.wants` or alias link. The alias link is never treated as a managed unit.
 scenario_classes:
   - regression_detection
   - reboot_resilience
 source: accepted
-behavioral_claim: 'core-ops runs `systemctl reenable` for a created installable native unit, so `systemctl is-enabled ticker.timer` prints `enabled` and the timer is active after a reboot without another apply. A manual disable shows as `unit not enabled: disabled` in plan, and the next apply converges with the timer enabled again. Removing the timer runs `systemctl disable`, so its `timers.target.wants` link is gone.'
+behavioral_claim: 'core-ops runs `systemctl reenable` for a created installable native unit, so `systemctl is-enabled ticker.timer` prints `enabled` and the timer is active after a reboot without another apply. The `Alias=` link that enabling creates is not observed as a managed unit, so apply still converges. A manual disable shows as `unit not enabled: disabled` in plan, and the next apply converges with the timer enabled again. Removing the timer runs `systemctl disable`, so its `timers.target.wants` and alias links are gone.'
 rationale: Permanent regression guard for field report point 3 in docs/brief-on-demand-units.md, where the sockets and timers core-ops managed were `disabled` and did not come back after a reboot. A core-ops built from 3.3.0 fails the is-enabled and after-reboot assertions. This is the live-host proof for the enable-native-units change (unit-activation enable and disable lifecycle, enablement verification and recovery). cargo test cannot check systemd's link handling or boot-time activation.
 environment:
   profile: single-blessed-vm
@@ -21,7 +21,7 @@ fixtures:
       - valid
       - valid
     transition_expectations:
-      - the first apply converges with ticker.timer enabled
+      - the first apply converges with ticker.timer enabled and its alias link not treated as a managed unit
       - after a reboot, ticker.timer is active before any further apply
       - after a manual disable, plan reports the timer and apply converges with it enabled again
       - removing ticker.timer converges and leaves no timers.target.wants link
@@ -48,7 +48,7 @@ steps:
   - step_id: v1-enabled
     step_type: guest_command
     target: guest
-    command: 'state=$(systemctl is-enabled ticker.timer); echo "is-enabled=$state"; test "$state" = enabled'
+    command: 'state=$(systemctl is-enabled ticker.timer); echo "is-enabled=$state"; test "$state" = enabled && test -L /etc/systemd/system/ticker-alias.timer'
 
   # (b) reboot: the [Install] link brings the timer back without an apply
   - step_id: reboot
@@ -105,7 +105,7 @@ steps:
   - step_id: link-removed
     step_type: guest_command
     target: guest
-    command: 'ls -la /etc/systemd/system/timers.target.wants/ 2>&1; test ! -e /etc/systemd/system/timers.target.wants/ticker.timer && test ! -L /etc/systemd/system/timers.target.wants/ticker.timer && test ! -e /etc/systemd/system/ticker.timer'
+    command: 'ls -la /etc/systemd/system/timers.target.wants/ 2>&1; test ! -e /etc/systemd/system/timers.target.wants/ticker.timer && test ! -L /etc/systemd/system/timers.target.wants/ticker.timer && test ! -L /etc/systemd/system/ticker-alias.timer && test ! -e /etc/systemd/system/ticker.timer'
 assertions:
   - assertion_id: init-v1-succeeded
     assertion_type: step_exit_code_is
@@ -121,7 +121,7 @@ assertions:
     assertion_type: step_exit_code_is
     target: v1-enabled
     expected_state: "0"
-    failure_message: systemctl is-enabled ticker.timer did not print enabled after the first apply.
+    failure_message: systemctl is-enabled ticker.timer did not print enabled, or the ticker-alias.timer link was missing, after the first apply.
   - assertion_id: active-after-reboot
     assertion_type: step_exit_code_is
     target: active-after-reboot
@@ -161,4 +161,4 @@ assertions:
     assertion_type: step_exit_code_is
     target: link-removed
     expected_state: "0"
-    failure_message: The timers.target.wants link or the unit file of ticker.timer survived its removal.
+    failure_message: The timers.target.wants link, the alias link or the unit file of ticker.timer survived its removal.

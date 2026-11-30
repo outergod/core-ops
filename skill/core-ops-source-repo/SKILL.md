@@ -180,7 +180,7 @@ core-ops enables a non-template native unit in `systemd/` whose `[Install]` sets
 - On create or change, apply runs `systemctl reenable <unit>` after the reload, so the links always match the current `[Install]`. Enabling never starts a unit.
 - If a change drops the `[Install]` targets, apply runs `systemctl disable <unit>`. On removal it runs `disable` after the stop and before deleting the file.
 - A unit disabled by hand fails verification with `unit not enabled: <state>`. Plan shows it as `recover`, and apply enables it again.
-- To opt a unit out, mask it (`systemctl mask <unit>`). core-ops reports `unit masked` but never unmasks, enables or starts it.
+- To keep a unit from being enabled, remove its `[Install]` targets in the source repository. `systemctl mask` is no way out for a unit core-ops writes: a plain mask fails because the file already exists in `/etc/systemd/system`, and a `--runtime` mask is shadowed by that file. If a unit is masked anyway, core-ops reports `unit masked` and never unmasks, enables or starts it.
 - Quadlet `[Install]` is applied by Podman's generator at boot, not by core-ops. Templates are never enabled.
 
 ---

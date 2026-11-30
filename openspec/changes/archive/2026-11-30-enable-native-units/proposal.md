@@ -12,7 +12,7 @@ core-ops starts the native units it manages but never enables them, so their `[I
 - Verification also requires an installable unit to be enabled. A unit that is disabled out of band fails with `unit not enabled: <state>`, the plan classifies it `recover`, and apply enables it again. A masked unit fails with `unit masked`, and core-ops neither unmasks nor starts it.
 - Quadlets are not affected, because Podman's generator already applies their `[Install]` at boot. Templates are never enabled or disabled.
 - `apply --no-reload` passes `--no-reload` to `enable` and `disable`.
-- **Behavior change** (no CLI, file-format or contract removal, so the intent is minor): this replaces quadlet-artifacts "No unit enable or disable". On the first apply after the upgrade, every installable native unit that the host has not enabled shows up as `recover` and gets enabled. That is the intended fix for existing hosts, and no source change is needed.
+- **BREAKING** (intent major): this removes the quadlet-artifacts contract "No unit enable or disable", which operators could rely on to manage enablement by hand. core-ops now overrides a manual disable of an installable unit. On the first apply after the upgrade, every installable native unit that the host has not enabled shows up as `recover` and gets enabled. That is the intended fix for existing hosts, and no source change is needed.
 - Not included: enabling template units through `DefaultInstance=` or per-instance enablement, `enable --now`, and native `.service` units (brief point 5).
 
 ## Capabilities
@@ -40,5 +40,5 @@ None.
 
 ## Release
 
-- Intent: minor
-- Note: Native units with an `[Install]` section (timers, sockets, paths, targets, mounts) are now enabled on create and change, disabled on removal, and re-enabled when found disabled, so they survive reboots.
+- Intent: major
+- Note: Native units with an `[Install]` section (timers, sockets, paths, targets, mounts) are now enabled on create and change, disabled on removal, and re-enabled when found disabled, so they survive reboots. core-ops no longer leaves their enablement to the operator: the first apply after upgrading enables every such unit that is not enabled or masked.

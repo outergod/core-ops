@@ -251,7 +251,7 @@ A desired native unit (`.socket`, `.timer`, `.path`, `.target`, `.mount` or `.au
 - **THEN** `backup@.timer` is not installable, and core-ops never enables or disables it
 
 ### Requirement: Native unit enable and disable lifecycle
-After writing a created or changed installable unit, the plan SHALL run `systemctl reenable <unit>`. After writing a changed native unit that is no longer installable, it SHALL run `systemctl disable <unit>`. Before deleting a removed native unit's file, and after stopping it, it SHALL run `systemctl disable <unit>`. Enabling SHALL NOT start a unit. With `apply --no-reload`, both commands SHALL get `--no-reload`.
+After writing a created or changed installable unit, the plan SHALL run `systemctl reenable <unit>`. After writing a changed native unit that is no longer installable, it SHALL run `systemctl disable <unit>`. Before deleting a removed native unit's file, and after stopping it, it SHALL run `systemctl disable <unit>`. Enabling SHALL NOT start a unit. With `apply --no-reload`, both commands SHALL get `--no-reload`. `Alias=` links SHALL NOT count as managed units.
 
 #### Scenario: New timer
 - **WHEN** `site-fetch.timer` with `WantedBy=timers.target` is added and `core-ops apply` runs
@@ -272,6 +272,10 @@ After writing a created or changed installable unit, the plan SHALL run `systemc
 #### Scenario: New container
 - **WHEN** `alpha.container` is added
 - **THEN** the plan contains no enable or disable step
+
+#### Scenario: Alias link
+- **WHEN** an enabled `site-fetch.timer` sets `Alias=fetch-alias.timer` and `core-ops plan` runs with no source changes
+- **THEN** the plan has no entry for `fetch-alias.timer`
 
 ### Requirement: Enablement verification
 Verification SHALL fail an installable unit whose observed `UnitFileState` is `masked` with `unit masked`, before its activity checks. It SHALL fail one whose `UnitFileState` is anything else but `enabled` with `unit not enabled: <state>`, after its activity checks, so an inactive unit that is not masked keeps its activity failure detail. Units that are not installable SHALL NOT be checked for enablement.
