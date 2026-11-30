@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on Keep a Changelog, and this project uses semantic
 versioning for public release policy decisions.
 
+## [3.2.1] - 2026-11-30
+
+### Changed
+
+- Plan and apply no longer report a socket's unchanged consumer as restarted when the socket changes; the socket entry's `activated_service` shows what happens to its service.
+
 ## [3.2.0] - 2026-11-29
 
 ### Changed

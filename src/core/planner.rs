@@ -784,9 +784,11 @@ pub fn plan_deterministic_reconciliation_with_runtime(
         {
             continue;
         }
-        if let Some(trigger) =
-            restart_trigger_dependency(&action.dependency_context, &changed_by_object)
-        {
+        if let Some(trigger) = restart_trigger_dependency(
+            &action.dependency_context,
+            &changed_by_object,
+            &desired_map,
+        ) {
             action.classification = DeterministicActionClass::Restart;
             action.reason = format!("restart required because {} changed", trigger);
             changed_by_object.insert(action.object_id.clone(), DeterministicActionClass::Restart);
@@ -880,24 +882,39 @@ pub fn plan_deterministic_reconciliation_with_runtime(
     })
 }
 
+/// A socket never triggers a dependent's restart: the executable plan only
+/// stops and starts the service a socket activates, reported on the socket's
+/// own entry. The socket edge stays in the graph for ordering and blocking.
+/// Sockets are recognized by quadlet type, not by name: a managed config
+/// path may also end in `.socket`.
 fn restart_trigger_dependency(
     dependency_context: &[String],
     changed_by_object: &BTreeMap<String, DeterministicActionClass>,
+    desired_map: &BTreeMap<&str, &crate::core::types::NormalizedManagedObject>,
 ) -> Option<String> {
-    dependency_context.iter().find_map(|dependency| {
-        changed_by_object
+    let is_socket_unit = |dependency: &str| {
+        desired_map
             .get(dependency)
-            .and_then(|classification| {
-                matches!(
-                    classification,
-                    DeterministicActionClass::Create
-                        | DeterministicActionClass::Update
-                        | DeterministicActionClass::Replace
-                        | DeterministicActionClass::Restart
-                )
-                .then(|| dependency.clone())
-            })
-    })
+            .and_then(|object| object.material_fields.get("quadlet_type"))
+            .is_some_and(|quadlet_type| quadlet_type == "socket")
+    };
+    dependency_context
+        .iter()
+        .filter(|dependency| !is_socket_unit(dependency))
+        .find_map(|dependency| {
+            changed_by_object
+                .get(dependency)
+                .and_then(|classification| {
+                    matches!(
+                        classification,
+                        DeterministicActionClass::Create
+                            | DeterministicActionClass::Update
+                            | DeterministicActionClass::Replace
+                            | DeterministicActionClass::Restart
+                    )
+                    .then(|| dependency.clone())
+                })
+        })
 }
 
 pub fn plan_rollback_reconciliation(

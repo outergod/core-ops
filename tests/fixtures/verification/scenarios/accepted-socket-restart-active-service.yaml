@@ -100,6 +100,11 @@ assertions:
     target: plan-listen-v2
     expected_state: "service frontend.service will be stopped for the socket change and started again"
     failure_message: Plan did not show that frontend.service is stopped and started again for the socket change.
+  - assertion_id: plan-listen-v2-no-consumer-restart
+    assertion_type: step_stdout_contains
+    target: plan-listen-v2
+    expected_state: "\n1 update • 1 unchanged\n"
+    failure_message: Plan did not count frontend.socket as the only change — the unchanged frontend.container was reported as restarted (regression check for socket-phantom-restart).
   - assertion_id: apply-listen-v2-succeeded
     assertion_type: step_exit_code_is
     target: apply-listen-v2
@@ -110,6 +115,11 @@ assertions:
     target: apply-listen-v2
     expected_state: "Outcome: converged"
     failure_message: Apply of the ListenStream= change did not report converged outcome.
+  - assertion_id: apply-listen-v2-no-consumer-restart
+    assertion_type: step_stdout_contains
+    target: apply-listen-v2
+    expected_state: "\n1 update • 1 unchanged\n"
+    failure_message: Apply did not count frontend.socket as the only change — the unchanged frontend.container was reported as restarted (regression check for socket-phantom-restart).
   - assertion_id: new-listener-only
     assertion_type: step_exit_code_is
     target: new-listener-only

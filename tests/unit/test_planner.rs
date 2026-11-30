@@ -1631,3 +1631,114 @@ fn whitespace_around_the_accept_assignment_still_skips_the_bracket() {
         ]
     );
 }
+
+// ---- Socket changes restart no dependents (quadlet-artifacts) ----
+
+use core_ops::core::evaluate::build_desired_snapshot_from_state;
+use core_ops::io::observed::build_observed_snapshot;
+
+const APP_ENV: &str = "/etc/app/env";
+
+/// Classification and reason of `object_id` in the deterministic plan, built
+/// from snapshots the way `plan` builds them.
+fn deterministic_action(
+    desired: &DesiredState,
+    observed: &ObservedState,
+    object_id: &str,
+) -> (DeterministicActionClass, String) {
+    let desired_snapshot = build_desired_snapshot_from_state(desired, "host:alpha");
+    let actual_snapshot = build_observed_snapshot(observed, Some(desired), "host:alpha");
+    let plan = plan_deterministic_reconciliation(&desired_snapshot, None, &actual_snapshot)
+        .expect("deterministic plan");
+    plan.actions
+        .into_iter()
+        .find(|action| action.object_id == object_id)
+        .map(|action| (action.classification, action.reason))
+        .expect("action for object")
+}
+
+#[test]
+fn changed_socket_leaves_its_unchanged_consumer_no_op() {
+    let app = container(
+        "app.container",
+        "[Container]\nImage=a\n[Unit]\nAfter=app.socket\n[Service]\nSockets=app.socket\n",
+    );
+    let desired = desired_state(vec![app.clone(), socket("app.socket", LISTEN_NEW)]);
+    let observed = observed_state(vec![app, socket("app.socket", LISTEN_OLD)]);
+
+    assert_eq!(
+        deterministic_action(&desired, &observed, "app.socket").0,
+        DeterministicActionClass::Update
+    );
+    assert_eq!(
+        deterministic_action(&desired, &observed, "app.container").0,
+        DeterministicActionClass::NoOp
+    );
+}
+
+#[test]
+fn added_socket_leaves_its_unchanged_consumer_no_op() {
+    let app = container(
+        "app.container",
+        "[Container]\nImage=a\n[Unit]\nWants=app.socket\n",
+    );
+    let desired = desired_state(vec![app.clone(), socket("app.socket", LISTEN_NEW)]);
+    let observed = observed_state(vec![app]);
+
+    assert_eq!(
+        deterministic_action(&desired, &observed, "app.socket").0,
+        DeterministicActionClass::Create
+    );
+    assert_eq!(
+        deterministic_action(&desired, &observed, "app.container").0,
+        DeterministicActionClass::NoOp
+    );
+}
+
+#[test]
+fn changed_config_still_restarts_a_socket_consumer() {
+    let app = container(
+        "app.container",
+        &format!(
+            "[Container]\nImage=a\nEnvironmentFile={APP_ENV}\n[Unit]\nAfter=app.socket\n\
+             [Service]\nSockets=app.socket\n"
+        ),
+    );
+    let config = |contents: &str| file_workload(APP_ENV, QuadletType::ConfigFile, contents);
+    let mut desired = desired_state(vec![
+        app.clone(),
+        socket("app.socket", LISTEN_NEW),
+        config("B=2\n"),
+    ]);
+    desired.managed_config_paths = vec![APP_ENV.to_string()];
+    let observed = observed_state(vec![app, socket("app.socket", LISTEN_OLD), config("B=1\n")]);
+
+    assert_eq!(
+        deterministic_action(&desired, &observed, "app.container"),
+        (
+            DeterministicActionClass::Restart,
+            "restart required because /etc/app/env changed".to_string()
+        )
+    );
+}
+
+#[test]
+fn changed_config_named_like_a_socket_still_restarts_its_consumer() {
+    let path = "/etc/app/listener.socket";
+    let app = container(
+        "app.container",
+        &format!("[Container]\nImage=a\nEnvironmentFile={path}\n"),
+    );
+    let config = |contents: &str| file_workload(path, QuadletType::ConfigFile, contents);
+    let mut desired = desired_state(vec![app.clone(), config("B=2\n")]);
+    desired.managed_config_paths = vec![path.to_string()];
+    let observed = observed_state(vec![app, config("B=1\n")]);
+
+    assert_eq!(
+        deterministic_action(&desired, &observed, "app.container"),
+        (
+            DeterministicActionClass::Restart,
+            format!("restart required because {path} changed")
+        )
+    );
+}
