@@ -230,6 +230,15 @@ Test hygiene:
 - `tests/integration/test_config_roots.rs` and
   `tests/unit/test_socket_dropin_precedence.rs` are not declared in their
   `mod.rs`, so they never compile or run.
+- The `detect-config-file-misattribution` step of
+  `accepted-socket-activated-trigger.yaml` always passes: it runs
+  `! core-ops apply … | grep -F …`, but `core-ops` is not on the guest
+  `PATH` (the harness runs it from `/var/tmp/core-ops-verify/<run>/bin/`),
+  so the command fails with "not found", `grep` sees no input, and `!`
+  turns that into success. The ConfigFile misattribution check has never
+  run. Fix: give the harness a "step stdout does not contain" assertion and
+  apply that to the apply step's output, or put the binary on the guest
+  `PATH`, and make guest checks fail when the command itself fails.
 - `tests/integration/test_mount_failures.rs` pins mount apply summaries that
   only the library `reconcile_apply` produces, not the CLI.
 - The `core-ops skill` bundle has drifted from loader behavior, and no test
