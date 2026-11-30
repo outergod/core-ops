@@ -854,6 +854,7 @@ fn active_unit(unit_name: &str) -> ObservedUnit {
         active_state: UnitActiveState::Active,
         enabled_state: EnabledState::Enabled,
         load_state: None,
+        unit_file_state: None,
         result: None,
     }
 }
@@ -864,6 +865,7 @@ fn inactive_unit(unit_name: &str) -> ObservedUnit {
         active_state: UnitActiveState::Inactive,
         enabled_state: EnabledState::Enabled,
         load_state: None,
+        unit_file_state: None,
         result: None,
     }
 }
@@ -1973,6 +1975,7 @@ fn failed_unit(unit_name: &str, result: &str) -> ObservedUnit {
         active_state: UnitActiveState::Failed,
         enabled_state: EnabledState::Disabled,
         load_state: Some("loaded".to_string()),
+        unit_file_state: None,
         result: Some(result.to_string()),
     }
 }
@@ -2029,4 +2032,29 @@ fn plan_prints_nothing_beneath_a_successful_on_demand_unit() {
         entry["causes"].as_array().is_none_or(|causes| causes.is_empty()),
         "{machine}"
     );
+}
+
+// ── Enablement recovery (unit-activation) ──
+
+#[test]
+fn plan_shows_the_reenable_of_a_timer_disabled_out_of_band_as_recover() {
+    let timer = unit_file(
+        "site-fetch.timer",
+        QuadletType::Timer,
+        "[Timer]\nOnBootSec=1h\n\n[Install]\nWantedBy=timers.target\n",
+    );
+    let mut unit = active_unit("site-fetch.timer");
+    unit.unit_file_state = Some("disabled".to_string());
+    let (machine, summary) = plan_with_units(vec![timer.clone()], vec![timer], vec![unit]);
+
+    let entry = entry_for(&machine, "site-fetch.timer");
+    assert_eq!(entry["action"], "recover", "{machine}");
+    let causes = entry["causes"].as_array().expect("causes");
+    assert!(
+        causes.iter().any(|cause| cause["summary"]
+            .as_str()
+            .is_some_and(|text| text.contains("unit not enabled: disabled"))),
+        "{machine}"
+    );
+    assert!(summary.contains("unit not enabled: disabled"), "{summary}");
 }

@@ -247,13 +247,6 @@ core-ops SHALL accept an inactive service as verified when at least one `.socket
 - **WHEN** `http.socket` contains `Service = traefik.service`
 - **THEN** `http.socket` is treated as activating `traefik.service`
 
-### Requirement: No unit enable or disable
-core-ops SHALL NOT run `systemctl enable` or `systemctl disable` for any unit; boot-time enablement is expressed only through the artifact's own `[Install]` section.
-
-#### Scenario: Apply never enables
-- **WHEN** an apply writes, reloads, starts and stops units
-- **THEN** no `systemctl enable` or `systemctl disable` invocation occurs
-
 ### Requirement: Socket start and restart sequence
 When a socket is created, or an existing socket's base unit changes or one of its drop-ins is added or changed, the plan SHALL start or restart that socket exactly once. If the service it activates, resolved as in Socket-activated service verification, was active before apply, the plan SHALL stop that service first and start it again afterwards. Otherwise the plan SHALL NOT start or stop that service on the socket's behalf, except as Socket-activated containers requires.
 

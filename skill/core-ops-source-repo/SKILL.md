@@ -173,6 +173,16 @@ A stem ending in `@` is a template: `site-build@.container`, `cache@.volume`, `l
 
 A container is on-demand when its quadlet sets `[X-CoreOps]` `Activation=on-demand`, or when a desired, non-template `.timer` or `.path` names its service (`Unit=`, else `<stem>.service`). Use the marker for jobs that something core-ops cannot see starts, such as another job. core-ops writes, reloads and removes an on-demand container but never starts or restarts it; its trigger runs it. It is healthy when systemd loaded it and its last run succeeded (`Result=success`), even while `inactive`. A failed last run keeps the host not converged until a later run succeeds or someone runs `systemctl reset-failed <unit>`. `Activation=` accepts only `on-demand`, and only in `.container` files.
 
+### Enabling native units (`[Install]`)
+
+core-ops enables a non-template native unit in `systemd/` whose `[Install]` sets a non-empty `WantedBy=`, `RequiredBy=`, `UpheldBy=` or `Alias=` (`Also=` alone does not count). Give a timer `WantedBy=timers.target` so it comes back after a reboot.
+
+- On create or change, apply runs `systemctl reenable <unit>` after the reload, so the links always match the current `[Install]`. Enabling never starts a unit.
+- If a change drops the `[Install]` targets, apply runs `systemctl disable <unit>`. On removal it runs `disable` after the stop and before deleting the file.
+- A unit disabled by hand fails verification with `unit not enabled: <state>`. Plan shows it as `recover`, and apply enables it again.
+- To keep a unit from being enabled, remove its `[Install]` targets in the source repository. `systemctl mask` is no way out for a unit core-ops writes: a plain mask fails because the file already exists in `/etc/systemd/system`, and a `--runtime` mask is shadowed by that file. If a unit is masked anyway, core-ops reports `unit masked` and never unmasks, enables or starts it.
+- Quadlet `[Install]` is applied by Podman's generator at boot, not by core-ops. Templates are never enabled.
+
 ---
 
 ## 6. Host overlay semantics

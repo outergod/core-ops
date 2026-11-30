@@ -3,7 +3,9 @@ use crate::core::types::{
     ConvergenceStatus, DesiredState, DeterministicConvergenceRecord, MountDeclaration,
     ObservedState, QuadletType, UnitActiveState, VerificationResult, VerificationStatus, Workload,
 };
-use crate::core::unit::{is_template_unit_file, systemd_unit_for_quadlet_file};
+use crate::core::unit::{
+    is_installable_unit, is_template_unit_file, systemd_unit_for_quadlet_file,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -41,6 +43,11 @@ pub fn verify_state(desired: &DesiredState, observed: &ObservedState) -> Vec<Ver
             verify_workload(
                 workload.quadlet_type.clone(),
                 &workload.systemd_unit_name,
+                is_installable_unit(
+                    &workload.systemd_unit_name,
+                    &workload.quadlet_type,
+                    &workload.quadlet_contents,
+                ),
                 mount_map.get(&workload.systemd_unit_name),
                 automount_map.get(&workload.systemd_unit_name),
                 &socket_triggers,
@@ -315,15 +322,69 @@ fn default_host_scope_id() -> Option<String> {
     (!hostname.is_empty()).then(|| format!("host:{hostname}"))
 }
 
+/// Verification detail of a masked installable unit
+/// (unit-activation/Enablement verification).
+pub const UNIT_MASKED: &str = "unit masked";
+
+/// Verification detail prefix of an installable unit that is not enabled,
+/// followed by its `UnitFileState` (`unit not enabled: disabled`).
+pub const NOT_ENABLED_PREFIX: &str = "unit not enabled: ";
+
+/// Whether an observed `UnitFileState` is a mask (`masked`, or
+/// `masked-runtime` for a mask under `/run`).
+pub fn is_masked_state(unit_file_state: Option<&str>) -> bool {
+    unit_file_state.is_some_and(|state| state.starts_with("masked"))
+}
+
+/// unit-activation/Enablement verification: an installable unit fails
+/// `unit masked` before its activity checks and `unit not enabled: <state>`
+/// after them.
 fn verify_workload(
     quadlet_type: QuadletType,
     unit_file: &str,
+    installable: bool,
     mount: Option<&MountDeclaration>,
     automount: Option<&MountDeclaration>,
     socket_triggers: &BTreeMap<String, Vec<String>>,
     observed: &ObservedState,
 ) -> VerificationResult {
     let unit_name = systemd_unit_for_quadlet_file(unit_file);
+    let unit_file_state = observed
+        .units
+        .iter()
+        .find(|unit| unit.unit_name == unit_name)
+        .and_then(|unit| unit.unit_file_state.as_deref());
+    if installable && is_masked_state(unit_file_state) {
+        return failure(unit_name, UNIT_MASKED);
+    }
+    let result = verify_activity(
+        quadlet_type,
+        unit_name,
+        mount,
+        automount,
+        socket_triggers,
+        observed,
+    );
+    if !installable || result.status != VerificationStatus::Success {
+        return result;
+    }
+    match unit_file_state {
+        Some("enabled") => result,
+        Some(state) if !state.is_empty() => {
+            failure(result.target, &format!("{NOT_ENABLED_PREFIX}{state}"))
+        }
+        _ => failure(result.target, &format!("{NOT_ENABLED_PREFIX}unknown")),
+    }
+}
+
+fn verify_activity(
+    quadlet_type: QuadletType,
+    unit_name: String,
+    mount: Option<&MountDeclaration>,
+    automount: Option<&MountDeclaration>,
+    socket_triggers: &BTreeMap<String, Vec<String>>,
+    observed: &ObservedState,
+) -> VerificationResult {
     let unit = observed
         .units
         .iter()

@@ -47,6 +47,7 @@ fn repeated_failure_detection_stops_after_bounded_retry_budget() {
                     active_state: UnitActiveState::Inactive,
                     enabled_state: EnabledState::Enabled,
                     load_state: None,
+                    unit_file_state: None,
                     result: None,
                 }],
                 workloads: Vec::new(),

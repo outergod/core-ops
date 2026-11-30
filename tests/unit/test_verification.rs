@@ -70,6 +70,7 @@ fn verify_container_requires_active_unit() {
         active_state: UnitActiveState::Inactive,
         enabled_state: EnabledState::Enabled,
         load_state: None,
+        unit_file_state: None,
         result: None,
     }]);
 
@@ -86,6 +87,7 @@ fn verify_volume_accepts_loaded_unit() {
         active_state: UnitActiveState::Inactive,
         enabled_state: EnabledState::Disabled,
         load_state: None,
+        unit_file_state: None,
         result: None,
     }]);
 
@@ -174,6 +176,7 @@ fn verify_mount_requires_active_unit_and_mounted_target() {
         active_state: UnitActiveState::Active,
         enabled_state: EnabledState::Enabled,
         load_state: None,
+        unit_file_state: None,
         result: None,
     }]);
 
@@ -244,6 +247,7 @@ fn render_automount_unit_and_verify_active_automount() {
         active_state: UnitActiveState::Active,
         enabled_state: EnabledState::Enabled,
         load_state: None,
+        unit_file_state: None,
         result: None,
     }]);
 
@@ -314,6 +318,7 @@ fn verify_automount_backed_mount_accepts_inactive_mount_when_automount_is_active
             active_state: UnitActiveState::Inactive,
             enabled_state: EnabledState::Enabled,
             load_state: None,
+            unit_file_state: None,
             result: None,
         },
         ObservedUnit {
@@ -321,6 +326,7 @@ fn verify_automount_backed_mount_accepts_inactive_mount_when_automount_is_active
             active_state: UnitActiveState::Active,
             enabled_state: EnabledState::Enabled,
             load_state: None,
+            unit_file_state: None,
             result: None,
         },
     ]);
@@ -376,6 +382,7 @@ fn verify_automount_backed_mount_accepts_missing_mount_unit_when_automount_is_ac
         active_state: UnitActiveState::Active,
         enabled_state: EnabledState::Enabled,
         load_state: None,
+        unit_file_state: None,
         result: None,
     }]);
 
@@ -581,6 +588,7 @@ fn convergence_status_classifies_repeated_failure_and_honors_retry_budget() {
         active_state: UnitActiveState::Inactive,
         enabled_state: EnabledState::Enabled,
         load_state: None,
+        unit_file_state: None,
         result: None,
     }]);
     let verification_results = verify_state(&desired, &observed);
@@ -609,6 +617,7 @@ fn convergence_status_classifies_blocked_and_success_cases() {
         active_state: UnitActiveState::Inactive,
         enabled_state: EnabledState::Enabled,
         load_state: None,
+        unit_file_state: None,
         result: None,
     }]);
     let blocked_history = vec![build_retry_observation(
@@ -627,6 +636,7 @@ fn convergence_status_classifies_blocked_and_success_cases() {
         active_state: UnitActiveState::Active,
         enabled_state: EnabledState::Enabled,
         load_state: None,
+        unit_file_state: None,
         result: None,
     }]);
     let success_history = vec![build_retry_observation(
@@ -679,6 +689,7 @@ fn verify_socket_activated_service_inactive_passes_when_socket_is_active() {
             active_state: UnitActiveState::Inactive,
             enabled_state: EnabledState::Enabled,
             load_state: None,
+            unit_file_state: None,
             result: None,
         },
         ObservedUnit {
@@ -686,6 +697,7 @@ fn verify_socket_activated_service_inactive_passes_when_socket_is_active() {
             active_state: UnitActiveState::Active,
             enabled_state: EnabledState::Enabled,
             load_state: None,
+            unit_file_state: Some("enabled".to_string()),
             result: None,
         },
         ObservedUnit {
@@ -693,6 +705,7 @@ fn verify_socket_activated_service_inactive_passes_when_socket_is_active() {
             active_state: UnitActiveState::Active,
             enabled_state: EnabledState::Enabled,
             load_state: None,
+            unit_file_state: Some("enabled".to_string()),
             result: None,
         },
     ]);
@@ -722,6 +735,7 @@ fn verify_socket_activated_service_failed_state_still_fails() {
             active_state: UnitActiveState::Failed,
             enabled_state: EnabledState::Enabled,
             load_state: None,
+            unit_file_state: None,
             result: None,
         },
         ObservedUnit {
@@ -729,6 +743,7 @@ fn verify_socket_activated_service_failed_state_still_fails() {
             active_state: UnitActiveState::Active,
             enabled_state: EnabledState::Enabled,
             load_state: None,
+            unit_file_state: Some("enabled".to_string()),
             result: None,
         },
     ]);
@@ -754,6 +769,7 @@ fn verify_socket_activated_service_inactive_socket_inactive_fails() {
             active_state: UnitActiveState::Inactive,
             enabled_state: EnabledState::Enabled,
             load_state: None,
+            unit_file_state: None,
             result: None,
         },
         ObservedUnit {
@@ -761,6 +777,7 @@ fn verify_socket_activated_service_inactive_socket_inactive_fails() {
             active_state: UnitActiveState::Inactive,
             enabled_state: EnabledState::Enabled,
             load_state: None,
+            unit_file_state: None,
             result: None,
         },
     ]);
@@ -845,6 +862,7 @@ fn socket_target_resolution_honours_drop_in_overrides_with_last_assignment_winni
             active_state: UnitActiveState::Inactive,
             enabled_state: EnabledState::Enabled,
             load_state: None,
+            unit_file_state: None,
             result: None,
         },
         ObservedUnit {
@@ -852,6 +870,7 @@ fn socket_target_resolution_honours_drop_in_overrides_with_last_assignment_winni
             active_state: UnitActiveState::Inactive,
             enabled_state: EnabledState::Enabled,
             load_state: None,
+            unit_file_state: None,
             result: None,
         },
         ObservedUnit {
@@ -859,6 +878,7 @@ fn socket_target_resolution_honours_drop_in_overrides_with_last_assignment_winni
             active_state: UnitActiveState::Active,
             enabled_state: EnabledState::Enabled,
             load_state: None,
+            unit_file_state: None,
             result: None,
         },
     ]);
@@ -919,6 +939,7 @@ fn socket_target_resolution_empty_assignment_resets_to_default_stem_service() {
             active_state: UnitActiveState::Inactive,
             enabled_state: EnabledState::Enabled,
             load_state: None,
+            unit_file_state: None,
             result: None,
         },
         ObservedUnit {
@@ -926,6 +947,7 @@ fn socket_target_resolution_empty_assignment_resets_to_default_stem_service() {
             active_state: UnitActiveState::Active,
             enabled_state: EnabledState::Enabled,
             load_state: None,
+            unit_file_state: None,
             result: None,
         },
     ]);
@@ -987,6 +1009,7 @@ fn desired_template_without_instances_is_not_verified_and_converges() {
         active_state: UnitActiveState::Active,
         enabled_state: EnabledState::Enabled,
         load_state: None,
+        unit_file_state: None,
         result: None,
     }]);
 
@@ -1141,6 +1164,7 @@ fn on_demand_unit(state: UnitActiveState, load: &str, result: Option<&str>) -> O
         active_state: state,
         enabled_state: EnabledState::Disabled,
         load_state: Some(load.to_string()),
+        unit_file_state: None,
         result: result.map(str::to_string),
     }
 }
@@ -1226,6 +1250,7 @@ fn reconcile_apply_does_not_recover_a_failed_on_demand_unit() {
         active_state: UnitActiveState::Failed,
         enabled_state: EnabledState::Disabled,
         load_state: Some("loaded".to_string()),
+        unit_file_state: None,
         result: Some("exit-code".to_string()),
     }]);
     observed.workloads = desired.workloads.clone();
@@ -1260,4 +1285,84 @@ fn reconcile_apply_does_not_recover_a_failed_on_demand_unit() {
         .expect("verification result");
     assert_eq!(failure.status, VerificationStatus::Failure);
     assert_eq!(failure.details.as_deref(), Some("last run failed: exit-code"));
+}
+
+// ── Enablement verification (unit-activation) ──
+
+const INSTALLED_TIMER: &str =
+    "[Timer]\nOnBootSec=1h\nUnit=site-fetch.service\n\n[Install]\nWantedBy=timers.target\n";
+
+fn native_workload(unit: &str, quadlet_type: QuadletType, contents: &str) -> Workload {
+    Workload {
+        quadlet_contents: contents.to_string(),
+        ..workload(unit.rsplit_once('.').map_or(unit, |(stem, _)| stem), quadlet_type, unit)
+    }
+}
+
+fn native_unit(unit: &str, active_state: UnitActiveState, unit_file_state: &str) -> ObservedUnit {
+    ObservedUnit {
+        unit_name: unit.to_string(),
+        active_state,
+        enabled_state: EnabledState::Disabled,
+        load_state: Some("loaded".to_string()),
+        unit_file_state: Some(unit_file_state.to_string()),
+        result: Some("success".to_string()),
+    }
+}
+
+fn verify_one(workload: Workload, unit: ObservedUnit) -> VerificationResult {
+    let results = verify_state(&desired_state(vec![workload]), &observed_state(vec![unit]));
+    assert_eq!(results.len(), 1, "{results:?}");
+    results.into_iter().next().expect("result")
+}
+
+#[test]
+fn installable_timer_disabled_out_of_band_fails_not_enabled() {
+    let result = verify_one(
+        native_workload("site-fetch.timer", QuadletType::Timer, INSTALLED_TIMER),
+        native_unit("site-fetch.timer", UnitActiveState::Active, "disabled"),
+    );
+    assert_eq!(result.status, VerificationStatus::Failure);
+    assert_eq!(result.details.as_deref(), Some("unit not enabled: disabled"));
+}
+
+#[test]
+fn installable_enabled_timer_passes() {
+    let result = verify_one(
+        native_workload("site-fetch.timer", QuadletType::Timer, INSTALLED_TIMER),
+        native_unit("site-fetch.timer", UnitActiveState::Active, "enabled"),
+    );
+    assert_eq!(result.status, VerificationStatus::Success, "{result:?}");
+}
+
+#[test]
+fn masked_installable_socket_fails_masked_whatever_its_activity() {
+    let contents = "[Socket]\nListenStream=80\n\n[Install]\nWantedBy=sockets.target\n";
+    for active_state in [UnitActiveState::Active, UnitActiveState::Inactive] {
+        let result = verify_one(
+            native_workload("web.socket", QuadletType::Socket, contents),
+            native_unit("web.socket", active_state.clone(), "masked"),
+        );
+        assert_eq!(result.status, VerificationStatus::Failure);
+        assert_eq!(result.details.as_deref(), Some("unit masked"), "{active_state:?}");
+    }
+}
+
+#[test]
+fn active_static_unit_without_an_install_section_passes() {
+    let result = verify_one(
+        native_workload("inbox.path", QuadletType::Path, "[Path]\nPathChanged=/srv/inbox\n"),
+        native_unit("inbox.path", UnitActiveState::Active, "static"),
+    );
+    assert_eq!(result.status, VerificationStatus::Success, "{result:?}");
+}
+
+#[test]
+fn inactive_disabled_timer_keeps_its_activity_failure() {
+    let result = verify_one(
+        native_workload("site-fetch.timer", QuadletType::Timer, INSTALLED_TIMER),
+        native_unit("site-fetch.timer", UnitActiveState::Inactive, "disabled"),
+    );
+    assert_eq!(result.status, VerificationStatus::Failure);
+    assert_eq!(result.details.as_deref(), Some("unit not active: Inactive"));
 }

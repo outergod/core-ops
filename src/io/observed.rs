@@ -167,6 +167,14 @@ fn kind_for_quadlet_type(quadlet_type: &QuadletType) -> ManagedObjectKind {
     }
 }
 
+/// Whether a unit directory entry is a symlink. core-ops writes regular
+/// files only; links are systemd's (`Alias=` from `systemctl enable`, masks)
+/// or the operator's, and following one would report its target's managed
+/// marker under another name.
+fn is_link(entry: &std::fs::DirEntry) -> Result<bool, ObservedError> {
+    Ok(entry.file_type()?.is_symlink())
+}
+
 fn read_native_mount_units(
     dir: &Path,
     desired: &DesiredState,
@@ -180,7 +188,7 @@ fn read_native_mount_units(
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        if path.is_dir() {
+        if path.is_dir() || is_link(&entry)? {
             continue;
         }
         let Some(unit_name) = path.file_name().and_then(|name| name.to_str()) else {
@@ -246,7 +254,7 @@ fn read_native_passive_units(
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        if path.is_dir() {
+        if path.is_dir() || is_link(&entry)? {
             continue;
         }
         let Some(unit_name) = path.file_name().and_then(|name| name.to_str()) else {
@@ -331,7 +339,7 @@ fn read_socket_units(dir: &Path) -> Result<Vec<Workload>, ObservedError> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        if path.is_dir() {
+        if path.is_dir() || is_link(&entry)? {
             continue;
         }
         let file_name = match path.file_name().and_then(|name| name.to_str()) {
@@ -711,6 +719,7 @@ fn query_unit_state(unit: &str) -> Result<Option<ObservedUnit>, ObservedError> {
                 enabled_state: EnabledState::Disabled,
                 load_state: Some("not-found".to_string()),
                 result: None,
+                unit_file_state: None,
             }));
         }
         return Err(ObservedError::SystemdQueryFailed(stderr.to_string()));
@@ -718,7 +727,8 @@ fn query_unit_state(unit: &str) -> Result<Option<ObservedUnit>, ObservedError> {
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let active = parse_property(&stdout, "ActiveState").unwrap_or("inactive");
-    let enabled = parse_property(&stdout, "UnitFileState").unwrap_or("disabled");
+    let unit_file_state = parse_property(&stdout, "UnitFileState");
+    let enabled = unit_file_state.unwrap_or("disabled");
 
     Ok(Some(ObservedUnit {
         unit_name: unit.to_string(),
@@ -726,6 +736,7 @@ fn query_unit_state(unit: &str) -> Result<Option<ObservedUnit>, ObservedError> {
         enabled_state: map_enabled_state(enabled),
         load_state: parse_property(&stdout, "LoadState").map(str::to_string),
         result: parse_property(&stdout, "Result").map(str::to_string),
+        unit_file_state: unit_file_state.map(str::to_string),
     }))
 }
 

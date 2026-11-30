@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::core::types::{MountDeclaration, ServiceDependencyEdit};
+use crate::core::types::{MountDeclaration, QuadletType, ServiceDependencyEdit};
 
 /// A unit file is a template when its name without the final extension ends
 /// in `@` (`site-build@.container`, `backup@.timer`, `site-build@.service`).
@@ -12,6 +12,55 @@ pub fn is_template_unit_file(name: &str) -> bool {
     }
     name.rsplit_once('.')
         .is_some_and(|(stem, _)| stem.ends_with('@'))
+}
+
+/// unit-activation/Installable native units: a non-template native unit
+/// (`.socket`, `.timer`, `.path`, `.target`, `.mount`, `.automount`) whose
+/// `[Install]` section assigns a non-empty `WantedBy=`, `RequiredBy=`,
+/// `UpheldBy=` or `Alias=`. These are list directives, so an empty assignment
+/// resets what earlier ones added. Whitespace around `=` is allowed and
+/// comment lines are skipped. `Also=` alone does not count.
+pub fn is_installable_unit(name: &str, quadlet_type: &QuadletType, contents: &str) -> bool {
+    if !is_native_unit_type(quadlet_type) || is_template_unit_file(name) {
+        return false;
+    }
+    const KEYS: [&str; 4] = ["WantedBy", "RequiredBy", "UpheldBy", "Alias"];
+    let mut assigned = [false; KEYS.len()];
+    let mut in_install = false;
+    for raw_line in contents.lines() {
+        let line = raw_line.trim();
+        if line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some(header) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+            in_install = header.trim() == "Install";
+            continue;
+        }
+        if !in_install {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if let Some(index) = KEYS.iter().position(|known| *known == key.trim_end()) {
+            assigned[index] = !value.trim().is_empty();
+        }
+    }
+    assigned.contains(&true)
+}
+
+/// Native systemd unit kinds core-ops writes verbatim, as opposed to Quadlets,
+/// socket drop-ins and config payloads.
+pub fn is_native_unit_type(quadlet_type: &QuadletType) -> bool {
+    matches!(
+        quadlet_type,
+        QuadletType::Socket
+            | QuadletType::Timer
+            | QuadletType::Path
+            | QuadletType::Target
+            | QuadletType::Mount
+            | QuadletType::Automount
+    )
 }
 
 /// The `systemctl list-units` pattern matching a template's instances, such as
@@ -131,7 +180,88 @@ fn join_values(values: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_template_unit_file, systemd_unit_for_quadlet_file, template_instance_pattern};
+    use super::{
+        is_installable_unit, is_template_unit_file, systemd_unit_for_quadlet_file,
+        template_instance_pattern,
+    };
+    use crate::core::types::QuadletType;
+
+    #[test]
+    fn timer_wanted_by_timers_target_is_installable() {
+        let contents = "[Timer]\nOnCalendar=daily\n\n[Install]\nWantedBy=timers.target\n";
+        assert!(is_installable_unit("site-fetch.timer", &QuadletType::Timer, contents));
+    }
+
+    #[test]
+    fn unit_without_an_install_section_is_not_installable() {
+        let contents = "[Path]\nPathChanged=/srv/inbox\n";
+        assert!(!is_installable_unit("inbox.path", &QuadletType::Path, contents));
+    }
+
+    #[test]
+    fn install_section_with_only_also_is_not_installable() {
+        let contents = "[Socket]\nListenStream=80\n\n[Install]\nAlso=web-tls.socket\n";
+        assert!(!is_installable_unit("web.socket", &QuadletType::Socket, contents));
+    }
+
+    #[test]
+    fn container_with_an_install_section_is_not_installable() {
+        let contents = "[Container]\nImage=alpha\n\n[Install]\nWantedBy=default.target\n";
+        assert!(!is_installable_unit("alpha.container", &QuadletType::Container, contents));
+    }
+
+    #[test]
+    fn template_timer_is_not_installable() {
+        let contents = "[Timer]\nOnCalendar=daily\n\n[Install]\nWantedBy=timers.target\n";
+        assert!(!is_installable_unit("backup@.timer", &QuadletType::Timer, contents));
+    }
+
+    #[test]
+    fn drop_ins_and_config_payloads_are_not_installable() {
+        let contents = "[Install]\nWantedBy=sockets.target\n";
+        assert!(!is_installable_unit(
+            "web.socket.d/10.conf",
+            &QuadletType::SocketDropIn,
+            contents
+        ));
+        assert!(!is_installable_unit("/etc/web/conf", &QuadletType::ConfigFile, contents));
+    }
+
+    #[test]
+    fn whitespace_around_the_equals_sign_is_allowed() {
+        let contents = "[Install]\nWantedBy = timers.target\n";
+        assert!(is_installable_unit("site-fetch.timer", &QuadletType::Timer, contents));
+    }
+
+    #[test]
+    fn commented_out_or_empty_assignments_do_not_count() {
+        let commented = "[Install]\n# WantedBy=timers.target\n;RequiredBy=x.target\n";
+        assert!(!is_installable_unit("site-fetch.timer", &QuadletType::Timer, commented));
+        let empty = "[Install]\nWantedBy=\n";
+        assert!(!is_installable_unit("site-fetch.timer", &QuadletType::Timer, empty));
+        let reset = "[Install]\nWantedBy=timers.target\nWantedBy=\n";
+        assert!(!is_installable_unit("site-fetch.timer", &QuadletType::Timer, reset));
+    }
+
+    #[test]
+    fn install_keys_outside_the_install_section_do_not_count() {
+        let contents = "[Unit]\nWantedBy=timers.target\n\n[Install]\nAlso=x.timer\n";
+        assert!(!is_installable_unit("site-fetch.timer", &QuadletType::Timer, contents));
+    }
+
+    #[test]
+    fn mounts_automounts_and_targets_with_install_are_installable() {
+        let contents = "[Install]\nWantedBy=multi-user.target\n";
+        assert!(is_installable_unit("srv-data.mount", &QuadletType::Mount, contents));
+        assert!(is_installable_unit("srv-data.automount", &QuadletType::Automount, contents));
+        assert!(is_installable_unit("ready.target", &QuadletType::Target, contents));
+        let required = "[Install]\nRequiredBy=local-fs.target\n";
+        assert!(is_installable_unit("srv-data.mount", &QuadletType::Mount, required));
+        let alias = "[Install]\nAlias=web-alias.socket\n";
+        assert!(is_installable_unit("web.socket", &QuadletType::Socket, alias));
+        let upheld = "[Install]\nUpheldBy=ready.target\n";
+        assert!(is_installable_unit("web.socket", &QuadletType::Socket, upheld));
+    }
 
     #[test]
     fn template_files_are_recognized_by_a_trailing_at_in_the_stem() {

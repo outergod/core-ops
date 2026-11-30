@@ -12,7 +12,9 @@ use crate::core::types::{
     TemplateInstanceDisposition, TemplateInstanceNote, UnitActiveState, VerificationResult,
     VerificationStatus, Workload,
 };
-use crate::core::unit::{is_template_unit_file, systemd_unit_for_quadlet_file};
+use crate::core::unit::{
+    is_installable_unit, is_native_unit_type, is_template_unit_file, systemd_unit_for_quadlet_file,
+};
 use crate::core::validation::{detect_semantic_dependency_cycle, validate_desired_state};
 use crate::core::verify::{
     effective_socket_target_service, on_demand_units, on_demand_workload_units,
@@ -59,15 +61,8 @@ pub fn plan_with_instance_restarts(
     let automount_stems = desired_automount_stems(&desired.workloads);
     let mut per_diff = Vec::with_capacity(diffs.len());
     for diff in &diffs {
-        let quadlet_type = diff
-            .desired
-            .as_ref()
-            .or(diff.observed.as_ref())
-            .map(|workload| workload.quadlet_type.clone());
         let mut diff_actions = actions_for_diff(
-            diff.kind.clone(),
-            &diff.name,
-            quadlet_type,
+            diff,
             prepared_paths.get(&diff.name).map(String::as_str),
             &socket_stems,
             &container_stems,
@@ -149,9 +144,9 @@ pub fn plan_with_instance_restarts(
 
     // Activation guards (unit-activation/Template activation guard and
     // On-demand activation guard): whichever rule scheduled it, a template
-    // unit is never started, stopped or restarted, and an on-demand unit is
-    // never started or restarted, except when the socket service pass starts
-    // it again after this plan stopped it.
+    // unit is never started, stopped, restarted, enabled or disabled, and an
+    // on-demand unit is never started or restarted, except when the socket
+    // service pass starts it again after this plan stopped it.
     let on_demand = on_demand_workload_units(&desired.workloads);
     actions.retain(|action| {
         !is_template_activation(action) && !is_on_demand_activation(action, &on_demand)
@@ -396,7 +391,11 @@ fn workloads_referencing_config<'a>(
 fn is_template_activation(action: &PlanAction) -> bool {
     matches!(
         action.action_type,
-        PlanActionType::StartUnit | PlanActionType::RestartUnit | PlanActionType::StopUnit
+        PlanActionType::StartUnit
+            | PlanActionType::RestartUnit
+            | PlanActionType::StopUnit
+            | PlanActionType::EnableUnit
+            | PlanActionType::DisableUnit
     ) && is_template_unit_file(&systemd_unit_for_quadlet_file(&action.target))
 }
 
@@ -1213,15 +1212,54 @@ fn explicit_dependency_units(declaration: &MountDeclaration) -> Vec<String> {
     }
 }
 
+/// unit-activation/Native unit enable and disable lifecycle: `reenable` a
+/// created or changed installable unit, `disable` a changed unit that was
+/// installable and no longer is, and `disable` every removed native unit
+/// (a no-op without links). Templates are never installable, so they never
+/// get either step.
+fn enablement_action(diff: &DiffItem) -> Option<PlanActionType> {
+    let installable = |workload: &Option<Workload>| {
+        workload.as_ref().is_some_and(|workload| {
+            is_installable_unit(
+                &workload.systemd_unit_name,
+                &workload.quadlet_type,
+                &workload.quadlet_contents,
+            )
+        })
+    };
+    match diff.kind {
+        DiffKind::Add | DiffKind::Change if installable(&diff.desired) => {
+            Some(PlanActionType::EnableUnit)
+        }
+        DiffKind::Change if installable(&diff.observed) => Some(PlanActionType::DisableUnit),
+        DiffKind::Remove
+            if diff.observed.as_ref().is_some_and(|workload| {
+                is_native_unit_type(&workload.quadlet_type)
+                    && !is_template_unit_file(&workload.systemd_unit_name)
+            }) =>
+        {
+            Some(PlanActionType::DisableUnit)
+        }
+        _ => None,
+    }
+}
+
 fn actions_for_diff(
-    kind: DiffKind,
-    name: &str,
-    quadlet_type: Option<QuadletType>,
+    diff: &DiffItem,
     prepared_path: Option<&str>,
     socket_stems: &HashSet<String>,
     container_stems: &HashSet<String>,
     automount_stems: &HashSet<String>,
 ) -> Vec<PlanAction> {
+    let name = diff.name.as_str();
+    let quadlet_type = diff
+        .desired
+        .as_ref()
+        .or(diff.observed.as_ref())
+        .map(|workload| workload.quadlet_type.clone());
+    // The enable or disable step runs after the reload of a written unit, and
+    // between the stop and the file removal of a removed one.
+    let enablement = enablement_action(diff);
     let manage_unit = match quadlet_type {
         // Templates are written and reloaded, never activated themselves.
         _ if is_template_unit_file(name) => false,
@@ -1243,7 +1281,7 @@ fn actions_for_diff(
         && stem_for_unit_name(name)
             .map(|stem| automount_stems.contains(stem))
             .unwrap_or(false);
-    match kind {
+    match diff.kind {
         DiffKind::Add => {
             let mut actions = Vec::new();
             if matches!(quadlet_type, Some(QuadletType::Mount)) {
@@ -1254,6 +1292,9 @@ fn actions_for_diff(
             actions.push(action(PlanActionType::WriteQuadlet, name));
             if reload_systemd {
                 actions.push(action(PlanActionType::ReloadSystemd, name));
+            }
+            if let Some(enablement) = enablement.clone() {
+                actions.push(action(enablement, name));
             }
             if manage_unit && !skip_mount_activation {
                 actions.push(action(PlanActionType::StartUnit, name));
@@ -1276,6 +1317,9 @@ fn actions_for_diff(
             if manage_unit {
                 actions.push(action(PlanActionType::StopUnit, name));
             }
+            if let Some(enablement) = enablement.clone() {
+                actions.push(action(enablement, name));
+            }
             actions.push(action(PlanActionType::RemoveQuadlet, name));
             if reload_systemd {
                 actions.push(action(PlanActionType::ReloadSystemd, name));
@@ -1297,6 +1341,9 @@ fn actions_for_diff(
             actions.push(action(PlanActionType::WriteQuadlet, name));
             if reload_systemd {
                 actions.push(action(PlanActionType::ReloadSystemd, name));
+            }
+            if let Some(enablement) = enablement {
+                actions.push(action(enablement, name));
             }
             if manage_unit && !skip_mount_activation {
                 actions.push(action(PlanActionType::RestartUnit, name));

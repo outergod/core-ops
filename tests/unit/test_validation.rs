@@ -88,8 +88,36 @@ fn rejects_unknown_plan_action_types() {
         expected_outcomes: Vec::new(),
     };
 
-    let result = enforce_plan_boundaries(&plan);
-    assert!(result.is_err());
+    let err = enforce_plan_boundaries(&plan).unwrap_err();
+    assert!(
+        err.message.contains("unsupported mutation action"),
+        "{}",
+        err.message
+    );
+    assert!(err.message.contains("mystery"), "{}", err.message);
+}
+
+/// reconciliation/Supported mutation actions: `systemctl reenable` and
+/// `disable` of a native unit are supported steps.
+#[test]
+fn accepts_enable_and_disable_plan_actions() {
+    for action_type in [PlanActionType::EnableUnit, PlanActionType::DisableUnit] {
+        let plan = ReconciliationPlan {
+            plan_id: "plan:test".to_string(),
+            desired_revision_id: "rev".to_string(),
+            observed_revision_id: None,
+            actions: vec![PlanAction {
+                action_type: action_type.clone(),
+                target: "site-fetch.timer".to_string(),
+                preconditions: Vec::new(),
+                postconditions: Vec::new(),
+            }],
+            safety_checks: Vec::new(),
+            expected_outcomes: Vec::new(),
+        };
+
+        assert!(enforce_plan_boundaries(&plan).is_ok(), "{action_type:?}");
+    }
 }
 
 #[test]

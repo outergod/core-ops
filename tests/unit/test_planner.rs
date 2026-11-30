@@ -952,6 +952,7 @@ fn config_consumed_by_a_template_never_restarts_the_template_unit() {
         active_state: UnitActiveState::Active,
         enabled_state: EnabledState::Enabled,
         load_state: None,
+        unit_file_state: None,
         result: None,
     });
     let plan = plan(&desired, &observed).expect("plan");
@@ -1166,6 +1167,7 @@ fn with_unit(mut observed: ObservedState, unit: &str, state: UnitActiveState) ->
         active_state: state,
         enabled_state: EnabledState::Enabled,
         load_state: None,
+        unit_file_state: None,
         result: None,
     });
     observed
@@ -1966,4 +1968,128 @@ fn failed_on_demand_unit_is_no_op_with_an_attention_only_drift_record() {
     assert_eq!(record.comparison_basis, "runtime_verification");
     assert!(record.attention_required);
     assert!(!record.auto_action);
+}
+
+// ── Native unit enable and disable lifecycle (unit-activation) ──
+
+const INSTALLED_TIMER: &str =
+    "[Timer]\nOnBootSec=1h\nUnit=site-fetch.service\n\n[Install]\nWantedBy=timers.target\n";
+const SOCKETS_TARGET: &str = "[Socket]\nListenStream=80\n\n[Install]\nWantedBy=sockets.target\n";
+const MULTI_USER_TARGET: &str =
+    "[Socket]\nListenStream=80\n\n[Install]\nWantedBy=multi-user.target\n";
+const NO_INSTALL: &str = "[Socket]\nListenStream=80\n";
+
+/// Enable and disable steps of a plan.
+fn enablement_of(plan: &core_ops::core::types::ReconciliationPlan) -> Vec<(PlanActionType, String)> {
+    actions_of(plan)
+        .into_iter()
+        .filter(|(action_type, _)| {
+            matches!(action_type, PlanActionType::EnableUnit | PlanActionType::DisableUnit)
+        })
+        .collect()
+}
+
+#[test]
+fn new_installable_timer_is_enabled_after_the_reload_and_before_its_start() {
+    let desired = desired_state(vec![timer("site-fetch.timer", INSTALLED_TIMER)]);
+    let plan = plan(&desired, &observed_state(Vec::new())).expect("plan");
+    assert_eq!(
+        actions_of(&plan),
+        vec![
+            step(WriteQuadlet, "site-fetch.timer"),
+            step(ReloadSystemd, "site-fetch.timer"),
+            step(PlanActionType::EnableUnit, "site-fetch.timer"),
+            step(StartUnit, "site-fetch.timer"),
+        ]
+    );
+}
+
+#[test]
+fn changed_install_target_reenables_the_socket() {
+    let desired = desired_state(vec![socket("web.socket", MULTI_USER_TARGET)]);
+    let observed = observed_state(vec![socket("web.socket", SOCKETS_TARGET)]);
+    let plan = plan(&desired, &observed).expect("plan");
+    assert_eq!(
+        actions_of(&plan),
+        vec![
+            step(WriteQuadlet, "web.socket"),
+            step(ReloadSystemd, "web.socket"),
+            step(PlanActionType::EnableUnit, "web.socket"),
+            step(RestartUnit, "web.socket"),
+        ]
+    );
+}
+
+#[test]
+fn removed_install_section_disables_the_socket() {
+    let desired = desired_state(vec![socket("web.socket", NO_INSTALL)]);
+    let observed = observed_state(vec![socket("web.socket", SOCKETS_TARGET)]);
+    let plan = plan(&desired, &observed).expect("plan");
+    assert_eq!(
+        actions_of(&plan),
+        vec![
+            step(WriteQuadlet, "web.socket"),
+            step(ReloadSystemd, "web.socket"),
+            step(PlanActionType::DisableUnit, "web.socket"),
+            step(RestartUnit, "web.socket"),
+        ]
+    );
+}
+
+#[test]
+fn changed_unit_without_install_before_or_after_gets_no_enablement_step() {
+    let desired = desired_state(vec![socket("web.socket", "[Socket]\nListenStream=81\n")]);
+    let observed = observed_state(vec![socket("web.socket", NO_INSTALL)]);
+    let plan = plan(&desired, &observed).expect("plan");
+    assert_eq!(enablement_of(&plan), Vec::new());
+}
+
+#[test]
+fn removed_timer_is_stopped_disabled_then_deleted() {
+    let observed = observed_state(vec![timer("site-fetch.timer", INSTALLED_TIMER)]);
+    let plan = plan(&desired_state(Vec::new()), &observed).expect("plan");
+    assert_eq!(
+        actions_of(&plan),
+        vec![
+            step(StopUnit, "site-fetch.timer"),
+            step(PlanActionType::DisableUnit, "site-fetch.timer"),
+            step(PlanActionType::RemoveQuadlet, "site-fetch.timer"),
+            step(ReloadSystemd, "site-fetch.timer"),
+        ]
+    );
+}
+
+#[test]
+fn new_container_with_an_install_section_gets_no_enablement_step() {
+    let contents = "[Container]\nImage=alpha\n\n[Install]\nWantedBy=default.target\n";
+    let desired = desired_state(vec![container("alpha.container", contents)]);
+    let added = plan(&desired, &observed_state(Vec::new())).expect("plan");
+    assert_eq!(enablement_of(&added), Vec::new());
+    let observed = observed_state(vec![container("alpha.container", contents)]);
+    let removed = plan(&desired_state(Vec::new()), &observed).expect("plan");
+    assert_eq!(enablement_of(&removed), Vec::new());
+}
+
+#[test]
+fn template_timer_is_never_enabled_or_disabled() {
+    let v1 = "[Timer]\nOnCalendar=daily\n\n[Install]\nWantedBy=timers.target\n";
+    let v2 = "[Timer]\nOnCalendar=weekly\n\n[Install]\nWantedBy=timers.target\n";
+    let added = plan(
+        &desired_state(vec![timer("backup@.timer", v1)]),
+        &observed_state(Vec::new()),
+    )
+    .expect("plan");
+    let changed = plan(
+        &desired_state(vec![timer("backup@.timer", v2)]),
+        &observed_state(vec![timer("backup@.timer", v1)]),
+    )
+    .expect("plan");
+    let removed = plan(
+        &desired_state(Vec::new()),
+        &observed_state(vec![timer("backup@.timer", v1)]),
+    )
+    .expect("plan");
+    for plan in [added, changed, removed] {
+        assert_eq!(enablement_of(&plan), Vec::new(), "{:?}", actions_of(&plan));
+    }
 }

@@ -263,6 +263,9 @@ pub struct ObservedUnit {
     /// systemd `Result` of the last run (`success`, `exit-code`, ...); `None`
     /// when not queried.
     pub result: Option<String>,
+    /// systemd `UnitFileState` (`enabled`, `disabled`, `masked`, `static`,
+    /// ...); `None` when not queried.
+    pub unit_file_state: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

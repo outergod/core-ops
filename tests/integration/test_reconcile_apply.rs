@@ -423,3 +423,169 @@ fn apply_output_reports_failed_blocked_and_skipped_objects() {
             )
     }));
 }
+
+// ── Enablement recovery (unit-activation) ──
+
+const INSTALLED_TIMER: &str =
+    "[Timer]\nOnBootSec=1h\nUnit=site-fetch.service\n\n[Install]\nWantedBy=timers.target\n";
+const INSTALLED_SOCKET: &str = "[Socket]\nListenStream=80\n\n[Install]\nWantedBy=sockets.target\n";
+
+/// Runs `reconcile_apply` for one desired native unit that is already
+/// written, against a simulated host whose unit starts in `active_state` and
+/// `unit_file_state`. Apply records each step as its `systemctl` call and
+/// updates the simulated unit. Returns the result and the recorded calls.
+fn reconcile_native_unit(
+    unit: &str,
+    quadlet_type: core_ops::core::types::QuadletType,
+    contents: &str,
+    active_state: core_ops::core::types::UnitActiveState,
+    unit_file_state: &str,
+) -> (core_ops::core::reconcile::ApplyResult, Vec<String>) {
+    use core_ops::core::types::{
+        Boundaries, BoundaryScope, DesiredState, EnabledState, Invariant, ObservedState,
+        ObservedUnit, PlanActionType, RestartPolicy, UnitActiveState, Workload,
+    };
+    use std::cell::RefCell;
+
+    let workload = Workload {
+        name: unit.rsplit_once('.').map_or(unit, |(stem, _)| stem).to_string(),
+        quadlet_type,
+        quadlet_contents: contents.to_string(),
+        systemd_unit_name: unit.to_string(),
+        enabled_state: EnabledState::Enabled,
+        restart_policy: RestartPolicy::Always,
+    };
+    let desired = DesiredState {
+        repository_ref: "repo".to_string(),
+        revision_id: "rev".to_string(),
+        requested_repository: None,
+        requested_ref: None,
+        workloads: vec![workload.clone()],
+        mount_declarations: Vec::new(),
+        mount_dependencies: Vec::new(),
+        managed_config_paths: Vec::new(),
+        managed_config_roots: Vec::new(),
+        invariants: vec![Invariant::BoundariesDeclared, Invariant::DeterministicPlan],
+        boundaries: Boundaries {
+            scopes: vec![BoundaryScope::QuadletSystemd],
+        },
+    };
+    let host = RefCell::new(ObservedUnit {
+        unit_name: unit.to_string(),
+        active_state,
+        enabled_state: EnabledState::Disabled,
+        load_state: Some("loaded".to_string()),
+        unit_file_state: Some(unit_file_state.to_string()),
+        result: Some("success".to_string()),
+    });
+    let calls = RefCell::new(Vec::new());
+
+    let deps = ReconcileDependencies {
+        restart_template_instances: false,
+        load_desired: &|| Ok(desired.clone()),
+        read_observed: &|_| {
+            Ok(ObservedState {
+                observed_revision_id: Some("obs".to_string()),
+                units: vec![host.borrow().clone()],
+                workloads: vec![workload.clone()],
+                template_instances: Default::default(),
+                last_reconcile_id: None,
+                host_info: None,
+            })
+        },
+        apply_plan: &|plan, _| {
+            for action in &plan.actions {
+                let mut unit = host.borrow_mut();
+                let verb = match action.action_type {
+                    PlanActionType::EnableUnit => {
+                        unit.unit_file_state = Some("enabled".to_string());
+                        "reenable"
+                    }
+                    PlanActionType::DisableUnit => "disable",
+                    PlanActionType::StartUnit => {
+                        unit.active_state = UnitActiveState::Active;
+                        "start"
+                    }
+                    PlanActionType::RestartUnit => "restart",
+                    PlanActionType::StopUnit => "stop",
+                    _ => continue,
+                };
+                calls.borrow_mut().push(format!("{verb} {}", action.target));
+            }
+            Ok(())
+        },
+    };
+
+    let result = reconcile_apply(&deps).expect("reconcile apply");
+    let calls = calls.into_inner();
+    (result, calls)
+}
+
+#[test]
+fn reconcile_apply_reenables_an_active_timer_disabled_out_of_band() {
+    use core_ops::core::types::{QuadletType, UnitActiveState};
+    let (result, calls) = reconcile_native_unit(
+        "site-fetch.timer",
+        QuadletType::Timer,
+        INSTALLED_TIMER,
+        UnitActiveState::Active,
+        "disabled",
+    );
+    assert_eq!(calls, vec!["reenable site-fetch.timer"]);
+    let enable = &result.plan.actions[0];
+    assert_eq!(enable.preconditions, vec!["runtime reconciliation required"]);
+    assert_eq!(result.run.summary, "converged");
+}
+
+#[test]
+fn reconcile_apply_reenables_and_starts_a_disabled_stopped_timer() {
+    use core_ops::core::types::{QuadletType, UnitActiveState};
+    let (result, calls) = reconcile_native_unit(
+        "site-fetch.timer",
+        QuadletType::Timer,
+        INSTALLED_TIMER,
+        UnitActiveState::Inactive,
+        "disabled",
+    );
+    assert_eq!(
+        calls,
+        vec!["reenable site-fetch.timer", "start site-fetch.timer"]
+    );
+    assert_eq!(result.run.summary, "converged");
+}
+
+#[test]
+fn reconcile_apply_leaves_a_masked_socket_alone_and_reports_it() {
+    use core_ops::core::types::{QuadletType, UnitActiveState};
+    let (result, calls) = reconcile_native_unit(
+        "web.socket",
+        QuadletType::Socket,
+        INSTALLED_SOCKET,
+        UnitActiveState::Inactive,
+        "masked",
+    );
+    assert_eq!(calls, Vec::<String>::new());
+    assert!(result.plan.actions.is_empty(), "{:?}", result.plan.actions);
+    assert_eq!(result.run.summary, "verification failed");
+    let failure = result
+        .verification_results
+        .iter()
+        .find(|verification| verification.target == "web.socket")
+        .expect("web.socket verified");
+    assert_eq!(failure.status, VerificationStatus::Failure);
+    assert_eq!(failure.details.as_deref(), Some("unit masked"));
+}
+
+#[test]
+fn reconcile_apply_does_not_reenable_an_enabled_timer() {
+    use core_ops::core::types::{QuadletType, UnitActiveState};
+    let (result, calls) = reconcile_native_unit(
+        "site-fetch.timer",
+        QuadletType::Timer,
+        INSTALLED_TIMER,
+        UnitActiveState::Active,
+        "enabled",
+    );
+    assert_eq!(calls, Vec::<String>::new());
+    assert_eq!(result.run.summary, "converged");
+}
