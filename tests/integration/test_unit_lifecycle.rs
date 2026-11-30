@@ -638,3 +638,212 @@ fn live_apply_starts_the_timer_but_never_its_on_demand_service() {
         "{second:?}"
     );
 }
+
+// ── Native unit enablement (unit-activation) ──
+
+/// A host whose `systemctl` logs every call, reports each unit in `states`
+/// (`unit`, `ActiveState`, `UnitFileState`) as given and every other unit
+/// active and enabled, and fails every call whose first two arguments match
+/// `fail` (such as `reenable site-fetch.timer`).
+fn native_host(prefix: &str, states: &[(&str, &str, &str)], fail: Option<&str>) -> SocketHost {
+    let root = temp_dir(prefix);
+    let systemd = root.join("systemd");
+    let quadlets = root.join("quadlets");
+    fs::create_dir_all(&systemd).expect("systemd dir");
+    fs::create_dir_all(&quadlets).expect("quadlet dir");
+    let log_path = root.join("systemctl.log");
+    let cases: String = states
+        .iter()
+        .map(|(unit, active, file_state)| {
+            format!("    {unit}) printf 'ActiveState={active}\\nUnitFileState={file_state}\\nLoadState=loaded\\nResult=success\\n' ;;\n")
+        })
+        .collect();
+    let fail = fail
+        .map(|call| {
+            format!("if [ \"$1 $2\" = \"{call}\" ]; then\n  echo \"Failed to {call}.\" >&2\n  exit 1\nfi\n")
+        })
+        .unwrap_or_default();
+    // A disable that still finds the unit file records it in `disabled-with-file`.
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> \"{log}\"\n{fail}if [ \"$1\" = disable ] && [ -e \"{systemd}/$2\" ]; then\n  echo \"$2\" >> \"{root}/disabled-with-file\"\nfi\nif [ \"$1\" = show ]; then\n  case \"$2\" in\n{cases}    *) printf 'ActiveState=active\\nUnitFileState=enabled\\nLoadState=loaded\\nResult=success\\n' ;;\n  esac\nfi\nexit 0\n",
+        log = log_path.display(),
+        systemd = systemd.display(),
+        root = root.display(),
+    );
+    let bin = root.join("systemctl");
+    fs::write(&bin, script).expect("write stub");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let previous = std::env::var("PATH").unwrap_or_default();
+    std::env::set_var("PATH", format!("{}:{}", root.display(), previous));
+    std::env::set_var("CORE_OPS_SYSTEMD_UNIT_DIR", &systemd);
+    SocketHost {
+        _path: PathGuard { previous },
+        _unit_dir: UnitDirGuard,
+        root,
+        log_path,
+        quadlets,
+    }
+}
+
+fn desired_with(workloads: Vec<Workload>) -> core_ops::core::types::DesiredState {
+    use core_ops::core::types::{Boundaries, BoundaryScope, DesiredState, Invariant};
+    DesiredState {
+        repository_ref: "repo".to_string(),
+        revision_id: "rev".to_string(),
+        requested_repository: None,
+        requested_ref: None,
+        workloads,
+        mount_declarations: Vec::new(),
+        mount_dependencies: Vec::new(),
+        managed_config_paths: Vec::new(),
+        managed_config_roots: Vec::new(),
+        invariants: vec![
+            core_ops::core::types::Invariant::BoundariesDeclared,
+            Invariant::DeterministicPlan,
+        ],
+        boundaries: Boundaries {
+            scopes: vec![BoundaryScope::QuadletSystemd],
+        },
+    }
+}
+
+fn timer_workload(unit: &str, contents: &str) -> Workload {
+    Workload {
+        name: unit.trim_end_matches(".timer").to_string(),
+        quadlet_type: core_ops::core::types::QuadletType::Timer,
+        quadlet_contents: contents.to_string(),
+        systemd_unit_name: unit.to_string(),
+        enabled_state: EnabledState::Enabled,
+        restart_policy: RestartPolicy::Always,
+    }
+}
+
+#[test]
+fn observation_keeps_the_raw_unit_file_state() {
+    use core_ops::io::observed::read_observed_state;
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let states = [
+        ("masked.timer", "inactive", "masked"),
+        ("disabled.timer", "active", "disabled"),
+        ("enabled.timer", "active", "enabled"),
+        ("static.timer", "active", "static"),
+    ];
+    let host = native_host("core_ops_unit_file_state", &states, None);
+    for (unit, _, _) in states {
+        fs::write(host.root.join("systemd").join(unit), format!("{MARKER}{FETCH_TIMER}"))
+            .expect("timer");
+    }
+    let desired = desired_with(
+        states
+            .iter()
+            .map(|(unit, _, _)| timer_workload(unit, FETCH_TIMER))
+            .collect(),
+    );
+    let observed = read_observed_state(&host.quadlets, Some(&desired), None).expect("observed");
+
+    for (unit, _, file_state) in states {
+        let observed_unit = observed
+            .units
+            .iter()
+            .find(|observed_unit| observed_unit.unit_name == unit)
+            .unwrap_or_else(|| panic!("{unit} observed"));
+        assert_eq!(observed_unit.unit_file_state.as_deref(), Some(file_state), "{unit}");
+    }
+}
+
+/// Plans and applies `desired` against the stubbed host.
+fn plan_and_apply(
+    host: &SocketHost,
+    desired: &core_ops::core::types::DesiredState,
+    reload_systemd: bool,
+) -> Result<(), core_ops::io::apply::ApplyError> {
+    use core_ops::io::apply::apply_plan_with_desired;
+    use core_ops::io::observed::read_observed_state;
+    let observed = read_observed_state(&host.quadlets, Some(desired), None).expect("observed");
+    let plan = core_ops::core::planner::plan(desired, &observed).expect("plan");
+    apply_plan_with_desired(&plan, desired, &host.quadlets, reload_systemd).map(|_| ())
+}
+
+#[test]
+fn live_apply_enables_a_new_timer_between_the_reload_and_its_start() {
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let _host_guard = crate::integration::source_repo_support::HostGuard::capture();
+    let host = native_host("core_ops_enable_new_timer", &[], None);
+
+    let (result, transcript) = live_apply_site_fetch(&host);
+    let output = result.unwrap_or_else(|err| panic!("apply failed: {err}\n{transcript}"));
+    assert_eq!(output.result.run.summary, "converged", "{transcript}");
+    let log = host.mutations();
+    let reload = log.iter().position(|l| l == "daemon-reload").expect("reload");
+    let enable = log
+        .iter()
+        .position(|l| l == "reenable site-fetch.timer")
+        .unwrap_or_else(|| panic!("{log:?}"));
+    let start = log
+        .iter()
+        .position(|l| l == "start site-fetch.timer")
+        .unwrap_or_else(|| panic!("{log:?}"));
+    assert!(reload < enable && enable < start, "{log:?}");
+}
+
+#[test]
+fn apply_disables_a_removed_timer_after_its_stop_and_before_deleting_it() {
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let host = native_host("core_ops_disable_removed_timer", &[], None);
+    let unit_file = host.root.join("systemd/site-fetch.timer");
+    fs::write(&unit_file, format!("{MARKER}{FETCH_TIMER}")).expect("timer");
+
+    plan_and_apply(&host, &desired_with(Vec::new()), true).expect("apply");
+
+    assert_eq!(
+        host.mutations(),
+        vec!["stop site-fetch.timer", "disable site-fetch.timer", "daemon-reload"]
+    );
+    let disabled_with_file =
+        fs::read_to_string(host.root.join("disabled-with-file")).unwrap_or_default();
+    assert_eq!(disabled_with_file, "site-fetch.timer\n");
+    assert!(!unit_file.exists());
+}
+
+#[test]
+fn apply_passes_no_reload_to_reenable() {
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let host = native_host("core_ops_enable_no_reload", &[], None);
+    let desired = desired_with(vec![timer_workload("site-fetch.timer", FETCH_TIMER)]);
+
+    plan_and_apply(&host, &desired, false).expect("apply");
+
+    assert_eq!(
+        host.mutations(),
+        vec!["reenable --no-reload site-fetch.timer", "start site-fetch.timer"]
+    );
+}
+
+#[test]
+fn live_apply_reports_a_failed_reenable_on_the_timer_entry() {
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let _host_guard = crate::integration::source_repo_support::HostGuard::capture();
+    let host = native_host(
+        "core_ops_enable_fails",
+        &[],
+        Some("reenable site-fetch.timer"),
+    );
+
+    let (result, transcript) = live_apply_site_fetch(&host);
+
+    assert!(result.is_err(), "apply must fail: {transcript}");
+    let block_at = transcript
+        .find("resource/site-fetch.timer")
+        .unwrap_or_else(|| panic!("{transcript}"));
+    let block = &transcript[block_at..];
+    assert!(block.contains("failed"), "{transcript}");
+    assert!(block.contains("Failed to reenable site-fetch.timer."), "{transcript}");
+    assert!(
+        !host.mutations().contains(&"start site-fetch.timer".to_string()),
+        "{:?}",
+        host.mutations()
+    );
+}

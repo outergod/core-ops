@@ -13,8 +13,13 @@ use crate::core::types::{
     RollbackEligibility, RollbackTargetCandidate, RunStatus, VerificationResult,
     VerificationStatus, Workload,
 };
-use crate::core::unit::{is_template_unit_file, systemd_unit_for_quadlet_file};
-use crate::core::verify::{evaluate_convergence, on_demand_workload_units, verify_state};
+use crate::core::unit::{
+    is_installable_unit, is_template_unit_file, systemd_unit_for_quadlet_file,
+};
+use crate::core::verify::{
+    evaluate_convergence, is_masked_state, on_demand_workload_units, verify_state,
+    NOT_ENABLED_PREFIX,
+};
 use crate::io::state::{
     latest_retained_snapshot_for_scope, resolve_rollback_target, retained_snapshot_for_target,
 };
@@ -178,6 +183,7 @@ pub fn reconcile_apply(deps: &ReconcileDependencies<'_>) -> Result<ApplyResult, 
     let plan = augment_plan_with_recovery_actions(
         plan_with_instance_restarts(&desired, &observed, deps.restart_template_instances)?,
         &desired,
+        &observed,
         &verification_results_before,
     );
     let template_instances =
@@ -257,11 +263,64 @@ pub fn reconcile_apply(deps: &ReconcileDependencies<'_>) -> Result<ApplyResult, 
     })
 }
 
+/// Runtime recovery (unit-activation/Enablement recovery): `reenable` each
+/// installable unit that is neither enabled nor masked and has no enable or
+/// disable step yet, and start each failing recoverable unit that has no
+/// activation step yet. Masked units get neither, and a unit that only fails
+/// its enablement check is active and gets no start.
 fn augment_plan_with_recovery_actions(
     mut plan: ReconciliationPlan,
     desired: &DesiredState,
+    observed: &crate::core::types::ObservedState,
     verification_results: &[VerificationResult],
 ) -> ReconciliationPlan {
+    let unit_file_state = |unit_file: &str| {
+        observed
+            .units
+            .iter()
+            .find(|unit| unit.unit_name == unit_file)
+            .map(|unit| unit.unit_file_state.as_deref())
+    };
+    let enablement_scheduled = plan
+        .actions
+        .iter()
+        .filter(|action| {
+            matches!(
+                action.action_type,
+                PlanActionType::EnableUnit | PlanActionType::DisableUnit
+            )
+        })
+        .map(|action| action.target.clone())
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut enable_targets = desired
+        .workloads
+        .iter()
+        .filter(|workload| {
+            is_installable_unit(
+                &workload.systemd_unit_name,
+                &workload.quadlet_type,
+                &workload.quadlet_contents,
+            )
+        })
+        .map(|workload| workload.systemd_unit_name.as_str())
+        .filter(|target| !enablement_scheduled.contains(*target))
+        .filter(|target| {
+            // Native units' runtime names are their file names.
+            unit_file_state(target)
+                .is_some_and(|state| state != Some("enabled") && !is_masked_state(state))
+        })
+        .collect::<Vec<_>>();
+    enable_targets.sort_unstable();
+    enable_targets.dedup();
+    for target in enable_targets {
+        plan.actions.push(PlanAction {
+            action_type: PlanActionType::EnableUnit,
+            target: target.to_string(),
+            preconditions: vec!["runtime reconciliation required".to_string()],
+            postconditions: vec!["unit enabled".to_string()],
+        });
+    }
+
     let on_demand = on_demand_workload_units(&desired.workloads);
     let recoverable_targets = desired
         .workloads
@@ -285,7 +344,14 @@ fn augment_plan_with_recovery_actions(
     let mut recovery_targets = verification_results
         .iter()
         .filter(|result| result.status == VerificationStatus::Failure)
+        .filter(|result| {
+            !result
+                .details
+                .as_deref()
+                .is_some_and(|details| details.starts_with(NOT_ENABLED_PREFIX))
+        })
         .map(|result| result.target.as_str())
+        .filter(|target| !unit_file_state(target).is_some_and(is_masked_state))
         .filter(|target| recoverable_targets.contains(target))
         .filter(|target| !scheduled_targets.contains(target))
         .filter(|target| {

@@ -30,6 +30,8 @@ fn is_supported_action(action_type: &PlanActionType) -> bool {
         PlanActionType::PreparePath
             | PlanActionType::WriteQuadlet
             | PlanActionType::RemoveQuadlet
+            | PlanActionType::EnableUnit
+            | PlanActionType::DisableUnit
             | PlanActionType::ReloadSystemd
             | PlanActionType::StartUnit
             | PlanActionType::RestartUnit

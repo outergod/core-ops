@@ -111,6 +111,7 @@ fn degraded_mount_failure_is_deterministic() {
             active_state: UnitActiveState::Active,
             enabled_state: EnabledState::Enabled,
             load_state: None,
+            unit_file_state: None,
             result: None,
         }],
         workloads: desired.workloads.clone(),

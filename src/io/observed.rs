@@ -711,6 +711,7 @@ fn query_unit_state(unit: &str) -> Result<Option<ObservedUnit>, ObservedError> {
                 enabled_state: EnabledState::Disabled,
                 load_state: Some("not-found".to_string()),
                 result: None,
+                unit_file_state: None,
             }));
         }
         return Err(ObservedError::SystemdQueryFailed(stderr.to_string()));
@@ -718,7 +719,8 @@ fn query_unit_state(unit: &str) -> Result<Option<ObservedUnit>, ObservedError> {
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let active = parse_property(&stdout, "ActiveState").unwrap_or("inactive");
-    let enabled = parse_property(&stdout, "UnitFileState").unwrap_or("disabled");
+    let unit_file_state = parse_property(&stdout, "UnitFileState");
+    let enabled = unit_file_state.unwrap_or("disabled");
 
     Ok(Some(ObservedUnit {
         unit_name: unit.to_string(),
@@ -726,6 +728,7 @@ fn query_unit_state(unit: &str) -> Result<Option<ObservedUnit>, ObservedError> {
         enabled_state: map_enabled_state(enabled),
         load_state: parse_property(&stdout, "LoadState").map(str::to_string),
         result: parse_property(&stdout, "Result").map(str::to_string),
+        unit_file_state: unit_file_state.map(str::to_string),
     }))
 }
 

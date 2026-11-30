@@ -10,7 +10,6 @@ mod test_idempotence;
 mod test_migrate_legacy;
 mod test_journald_audit;
 mod test_journald_unavailable;
-mod test_no_enable_disable;
 mod test_ordering;
 mod test_performance;
 mod test_plan;

@@ -1,0 +1,9 @@
+[Unit]
+Description=Verification timer that must survive a reboot through its [Install] section
+
+[Timer]
+OnBootSec=1h
+Unit=ticker.service
+
+[Install]
+WantedBy=timers.target

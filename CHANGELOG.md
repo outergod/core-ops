@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on Keep a Changelog, and this project uses semantic
 versioning for public release policy decisions.
 
+## [3.4.0] - 2026-11-30
+
+### Changed
+
+- Native units with an `[Install]` section (timers, sockets, paths, targets, mounts) are now enabled on create and change, disabled on removal, and re-enabled when found disabled, so they survive reboots.
+
 ## [3.3.0] - 2026-11-30
 
 ### Changed

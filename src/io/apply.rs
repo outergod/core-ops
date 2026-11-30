@@ -224,11 +224,32 @@ where
                 }
                 emit_completed_if_done(&action.target, &mut remaining_steps, &mut emit);
             }
-            PlanActionType::EnableUnit => {
-                // Quadlet-generated units rely on [Install] processing; no enable call is needed.
-            }
-            PlanActionType::DisableUnit => {
-                // Quadlet-generated units rely on [Install] processing; no disable call is needed.
+            PlanActionType::EnableUnit | PlanActionType::DisableUnit => {
+                // unit-activation/Native unit enable and disable lifecycle:
+                // `reenable` drops the links of an earlier `[Install]` before
+                // creating the current ones. Both run in phase 1, so links
+                // exist before phase 2 starts anything.
+                emit_started(&action.target, &mut started_targets, &remaining_steps, &mut emit);
+                let verb = if action.action_type == PlanActionType::EnableUnit {
+                    "reenable"
+                } else {
+                    "disable"
+                };
+                let unit =
+                    unit_name_for_start_stop(&desired.workloads, quadlet_dir, &action.target)?;
+                let mut args = vec![verb];
+                if !reload_systemd {
+                    args.push("--no-reload");
+                }
+                args.push(&unit);
+                if let Err(err) = run_systemctl(&args) {
+                    emit(ApplyObjectEvent::Failed {
+                        target: action.target.clone(),
+                        error: err.to_string(),
+                    });
+                    return Err(err);
+                }
+                emit_completed_if_done(&action.target, &mut remaining_steps, &mut emit);
             }
             PlanActionType::StartUnit | PlanActionType::RestartUnit => {
                 deferred_units.push(action);
@@ -333,12 +354,6 @@ where
 fn remaining_step_counts(plan: &ReconciliationPlan) -> std::collections::BTreeMap<String, usize> {
     let mut counts = std::collections::BTreeMap::new();
     for action in &plan.actions {
-        if matches!(
-            action.action_type,
-            PlanActionType::EnableUnit | PlanActionType::DisableUnit
-        ) {
-            continue;
-        }
         *counts.entry(event_target(action).to_string()).or_insert(0) += 1;
     }
     counts
@@ -426,7 +441,11 @@ fn validate_runtime_unit_targets(
     for action in &plan.actions {
         if matches!(
             action.action_type,
-            PlanActionType::StartUnit | PlanActionType::RestartUnit | PlanActionType::StopUnit
+            PlanActionType::StartUnit
+                | PlanActionType::RestartUnit
+                | PlanActionType::StopUnit
+                | PlanActionType::EnableUnit
+                | PlanActionType::DisableUnit
         ) {
             let _ = unit_name_for_start_stop(workloads, quadlet_dir, &action.target)?;
         }
