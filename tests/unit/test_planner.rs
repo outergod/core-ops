@@ -951,6 +951,8 @@ fn config_consumed_by_a_template_never_restarts_the_template_unit() {
         unit_name: "site-build@.service".to_string(),
         active_state: UnitActiveState::Active,
         enabled_state: EnabledState::Enabled,
+        load_state: None,
+        result: None,
     });
     let plan = plan(&desired, &observed).expect("plan");
     assert!(activation_targets(&plan).is_empty(), "{:?}", actions_of(&plan));
@@ -1163,6 +1165,8 @@ fn with_unit(mut observed: ObservedState, unit: &str, state: UnitActiveState) ->
         unit_name: unit.to_string(),
         active_state: state,
         enabled_state: EnabledState::Enabled,
+        load_state: None,
+        result: None,
     });
     observed
 }
@@ -1741,4 +1745,225 @@ fn changed_config_named_like_a_socket_still_restarts_its_consumer() {
             format!("restart required because {path} changed")
         )
     );
+}
+
+// ---- On-demand units (unit-activation) ----
+
+const FETCH: &str = "[Container]\nImage=a\n\n[Service]\nType=oneshot\n";
+const FETCH_TIMER: &str = "[Timer]\nOnActiveSec=1d\nUnit=site-fetch.service\n";
+const DEPLOY_V1: &str =
+    "[Container]\nImage=a\nEnvironment=V=1\n\n[Service]\nType=oneshot\n\n[X-CoreOps]\nActivation=on-demand\n";
+const DEPLOY_V2: &str =
+    "[Container]\nImage=a\nEnvironment=V=2\n\n[Service]\nType=oneshot\n\n[X-CoreOps]\nActivation=on-demand\n";
+const FETCH_ENV: &str = "/etc/site-fetch/env";
+
+fn timer(file_name: &str, contents: &str) -> Workload {
+    file_workload(file_name, QuadletType::Timer, contents)
+}
+
+/// Start and restart targets, as runtime unit names.
+fn starts_of(plan: &core_ops::core::types::ReconciliationPlan) -> Vec<String> {
+    plan.actions
+        .iter()
+        .filter(|action| matches!(action.action_type, StartUnit | RestartUnit))
+        .map(|action| core_ops::core::unit::systemd_unit_for_quadlet_file(&action.target))
+        .collect()
+}
+
+#[test]
+fn new_timer_driven_container_is_not_started() {
+    let desired = desired_state(vec![
+        container("site-fetch.container", FETCH),
+        timer("site-fetch.timer", FETCH_TIMER),
+    ]);
+    let plan = plan(&desired, &observed_state(Vec::new())).expect("plan");
+    assert_eq!(starts_of(&plan), vec!["site-fetch.timer"], "{:?}", actions_of(&plan));
+    assert!(actions_of(&plan).contains(&step(WriteQuadlet, "site-fetch.container")));
+}
+
+#[test]
+fn changed_on_demand_container_is_rewritten_without_a_restart() {
+    let desired = desired_state(vec![container("site-deploy.container", DEPLOY_V2)]);
+    let observed = with_unit(
+        observed_state(vec![container("site-deploy.container", DEPLOY_V1)]),
+        "site-deploy.service",
+        UnitActiveState::Active,
+    );
+    let plan = plan(&desired, &observed).expect("plan");
+    assert_eq!(
+        actions_of(&plan),
+        vec![
+            step(WriteQuadlet, "site-deploy.container"),
+            step(ReloadSystemd, "site-deploy.container"),
+        ]
+    );
+}
+
+#[test]
+fn config_change_never_restarts_a_running_on_demand_unit() {
+    let fetch = container(
+        "site-fetch.container",
+        &format!("{FETCH}\n[Container]\nEnvironmentFile={FETCH_ENV}\n"),
+    );
+    let config = |contents: &str| file_workload(FETCH_ENV, QuadletType::ConfigFile, contents);
+    let mut desired = desired_state(vec![
+        fetch.clone(),
+        timer("site-fetch.timer", FETCH_TIMER),
+        config("B=2\n"),
+    ]);
+    desired.managed_config_paths = vec![FETCH_ENV.to_string()];
+    let observed = with_unit(
+        observed_state(vec![fetch, timer("site-fetch.timer", FETCH_TIMER), config("B=1\n")]),
+        "site-fetch.service",
+        UnitActiveState::Active,
+    );
+    let plan = plan(&desired, &observed).expect("plan");
+    assert!(starts_of(&plan).is_empty(), "{:?}", actions_of(&plan));
+}
+
+#[test]
+fn socket_change_restarts_a_running_on_demand_service_around_the_socket() {
+    let app = container(
+        "app.container",
+        "[Container]\nImage=a\n\n[Service]\nSockets=app.socket\n\n[X-CoreOps]\nActivation=on-demand\n",
+    );
+    let desired = desired_state(vec![app.clone(), socket("app.socket", LISTEN_NEW)]);
+    let observed = with_unit(
+        observed_state(vec![app, socket("app.socket", LISTEN_OLD)]),
+        "app.service",
+        UnitActiveState::Active,
+    );
+    let plan = plan(&desired, &observed).expect("plan");
+    assert_eq!(
+        actions_of(&plan),
+        vec![
+            step(WriteQuadlet, "app.socket"),
+            step(ReloadSystemd, "app.socket"),
+            step(StopUnit, "app.service"),
+            step(RestartUnit, "app.socket"),
+            step(StartUnit, "app.service"),
+        ]
+    );
+}
+
+#[test]
+fn removed_on_demand_container_is_stopped_before_removal() {
+    let observed = with_unit(
+        observed_state(vec![container("site-deploy.container", DEPLOY_V1)]),
+        "site-deploy.service",
+        UnitActiveState::Active,
+    );
+    let plan = plan(&desired_state(Vec::new()), &observed).expect("plan");
+    let steps = actions_of(&plan);
+    let stop = steps
+        .iter()
+        .position(|(kind, target)| {
+            *kind == StopUnit
+                && core_ops::core::unit::systemd_unit_for_quadlet_file(target)
+                    == "site-deploy.service"
+        })
+        .unwrap_or_else(|| panic!("{steps:?}"));
+    let remove = steps
+        .iter()
+        .position(|(kind, _)| *kind == PlanActionType::RemoveQuadlet)
+        .unwrap_or_else(|| panic!("{steps:?}"));
+    assert!(stop < remove, "{steps:?}");
+}
+
+#[test]
+fn socket_created_next_to_an_inactive_on_demand_container_starts_no_service() {
+    let app = container(
+        "app.container",
+        "[Container]\nImage=a\n\n[X-CoreOps]\nActivation=on-demand\n",
+    );
+    let desired = desired_state(vec![app.clone(), socket("app.socket", LISTEN_NEW)]);
+    let observed = with_unit(observed_state(vec![app]), "app.service", UnitActiveState::Inactive);
+    let plan = plan(&desired, &observed).expect("plan");
+    assert_eq!(starts_of(&plan), vec!["app.socket"], "{:?}", actions_of(&plan));
+}
+
+#[test]
+fn on_demand_unit_depending_on_a_changed_config_stays_no_op() {
+    let fetch = container(
+        "site-fetch.container",
+        &format!("{FETCH}\n[Container]\nEnvironmentFile={FETCH_ENV}\n"),
+    );
+    let config = |contents: &str| file_workload(FETCH_ENV, QuadletType::ConfigFile, contents);
+    let mut desired = desired_state(vec![
+        fetch.clone(),
+        timer("site-fetch.timer", FETCH_TIMER),
+        config("B=2\n"),
+    ]);
+    desired.managed_config_paths = vec![FETCH_ENV.to_string()];
+    let observed = observed_state(vec![
+        fetch,
+        timer("site-fetch.timer", FETCH_TIMER),
+        config("B=1\n"),
+    ]);
+    assert_eq!(
+        deterministic_action(&desired, &observed, FETCH_ENV).0,
+        DeterministicActionClass::Update
+    );
+    assert_eq!(
+        deterministic_action(&desired, &observed, "site-fetch.container").0,
+        DeterministicActionClass::NoOp
+    );
+}
+
+#[test]
+fn on_demand_unit_referencing_a_deleted_config_stays_no_op() {
+    let fetch = container(
+        "site-fetch.container",
+        &format!("{FETCH}\n[Container]\nEnvironmentFile={FETCH_ENV}\n"),
+    );
+    let desired = desired_state(vec![fetch.clone(), timer("site-fetch.timer", FETCH_TIMER)]);
+    let observed = observed_state(vec![
+        fetch,
+        timer("site-fetch.timer", FETCH_TIMER),
+        file_workload(FETCH_ENV, QuadletType::ConfigFile, "B=1\n"),
+    ]);
+    assert_eq!(
+        deterministic_action(&desired, &observed, "site-fetch.container").0,
+        DeterministicActionClass::NoOp
+    );
+}
+
+#[test]
+fn failed_on_demand_unit_is_no_op_with_an_attention_only_drift_record() {
+    let deploy = container("site-deploy.container", DEPLOY_V1);
+    let desired = desired_state(vec![deploy.clone()]);
+    let observed = observed_state(vec![deploy]);
+    let desired_snapshot = build_desired_snapshot_from_state(&desired, "host:alpha");
+    let actual_snapshot = build_observed_snapshot(&observed, Some(&desired), "host:alpha");
+    let failure = VerificationResult {
+        target: "site-deploy.container".to_string(),
+        status: VerificationStatus::Failure,
+        details: Some("last run failed: exit-code".to_string()),
+    };
+    let plan = plan_deterministic_reconciliation_with_runtime(
+        &desired_snapshot,
+        Some(&desired_snapshot),
+        &actual_snapshot,
+        &[failure],
+    )
+    .expect("deterministic plan");
+
+    let action = plan
+        .actions
+        .iter()
+        .find(|action| action.object_id == "site-deploy.container")
+        .expect("action");
+    assert_eq!(action.classification, DeterministicActionClass::NoOp);
+    assert_eq!(action.reason, "on-demand unit's last run failed: exit-code");
+    let records: Vec<_> = plan
+        .drift_records
+        .iter()
+        .filter(|record| record.object_id == "site-deploy.container")
+        .collect();
+    assert_eq!(records.len(), 1, "{:?}", plan.drift_records);
+    let record = records[0];
+    assert_eq!(record.category, core_ops::core::types::DriftCategory::RuntimeVariance);
+    assert_eq!(record.comparison_basis, "runtime_verification");
+    assert!(record.attention_required);
+    assert!(!record.auto_action);
 }

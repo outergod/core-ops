@@ -1,0 +1,203 @@
+scenario_id: accepted-on-demand-activation
+title: On-demand containers are installed but never started, verified by their last run, and reported when it failed
+description: A timer-driven `site-fetch.container` and a `site-deploy.container` marked `[X-CoreOps] Activation=on-demand` are installed, run by hand, failed on purpose and then changed. core-ops starts the timer, never starts or restarts either job, converges while they sit `inactive` after a successful run, and reports a failed last run without retrying it.
+scenario_classes:
+  - convergence
+  - idempotency
+  - regression_detection
+source: accepted
+behavioral_claim: 'core-ops writes and reloads on-demand containers without starting them, starts their timer, and verifies them by LoadState and Result, so an inactive job with a successful last run converges on every apply. A failed last run shows as `last run failed: exit-code` in plan, makes apply exit 1 without starting the job, and clears with `systemctl reset-failed`. Changing an on-demand container does not restart it.'
+rationale: Permanent regression guard for the field report in which timer-driven jobs ran on every deploy and never converged; a core-ops built from 3.2.1 fails the first-apply assertions. Live-host proof for the on-demand-activation change (unit-activation on-demand recognition, guard and health; operator-output failed-run line). The Podman generator's handling of `[X-CoreOps]`, systemd's `Result=` after a real oneshot run, and timer activation cannot be checked by cargo test.
+environment:
+  profile: single-blessed-vm
+fixtures:
+  repo_fixture: tests/fixtures/verification/repos/on-demand-history
+  revision_under_test: pipeline-v2
+  repository_evolution:
+    history_fixture: tests/fixtures/verification/repos/on-demand-history
+    revisions:
+      - pipeline-v1
+      - pipeline-v2
+    states:
+      - valid
+      - valid
+    transition_expectations:
+      - the first and second apply converge with the timer active and neither job run
+      - a job run by hand leaves it inactive and the next apply still converges without running it
+      - a failed deploy run is reported by plan, fails apply, and is not retried
+      - after reset-failed, changing the on-demand container converges without running it
+steps:
+  - step_id: boot
+    step_type: boot
+    target: guest
+
+  # (a) install: the timer starts, neither job runs, and re-apply is a no-op
+  - step_id: init-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: pipeline-v1
+  - step_id: apply-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: apply-v1-again
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: v1-host-state
+    step_type: guest_command
+    target: guest
+    command: 'systemctl is-active site-fetch.timer && test "$(systemctl show -p LoadState --value site-fetch.service)" = loaded && test "$(systemctl show -p LoadState --value site-deploy.service)" = loaded && test ! -e /var/tmp/on-demand/runs'
+
+  # (b) the job runs by hand; apply still converges and does not run it
+  - step_id: run-fetch
+    step_type: guest_command
+    target: guest
+    command: 'sudo systemctl start site-fetch.service && systemctl show -p ActiveState -p Result site-fetch.service'
+  - step_id: apply-after-fetch
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: fetch-ran-once
+    step_type: guest_command
+    target: guest
+    command: 'sudo cat /var/tmp/on-demand/runs; test "$(sudo cat /var/tmp/on-demand/runs)" = fetch'
+
+  # (c) a failed deploy run is reported, fails apply, and is not retried
+  - step_id: fail-deploy
+    step_type: guest_command
+    target: guest
+    command: 'sudo mkdir -p /var/tmp/on-demand && sudo touch /var/tmp/on-demand/fail && ! sudo systemctl start site-deploy.service; rc=$?; systemctl show -p ActiveState -p Result site-deploy.service; exit $rc'
+  - step_id: plan-failed
+    step_type: coreops_action
+    target: guest
+    action:
+      action: plan
+      host: test-vm
+      mode: humane
+  - step_id: apply-failed
+    step_type: guest_command
+    target: guest
+    command: 'B=$(ls /var/tmp/core-ops-verify/*/bin/core-ops | head -n1); out=$(sudo "$B" apply --host test-vm 2>&1); rc=$?; printf "%s\n" "$out"; echo "apply-exit=$rc"; test $rc -eq 1'
+  - step_id: deploy-ran-once
+    step_type: guest_command
+    target: guest
+    command: 'sudo cat /var/tmp/on-demand/runs; test "$(sudo grep -cx deploy /var/tmp/on-demand/runs)" -eq 1'
+
+  # (d) acknowledge the failure, change the on-demand container, converge
+  - step_id: reset-deploy
+    step_type: guest_command
+    target: guest
+    command: 'sudo rm -f /var/tmp/on-demand/fail && sudo systemctl reset-failed site-deploy.service && systemctl show -p Result site-deploy.service'
+  - step_id: init-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: pipeline-v2
+      force: true
+  - step_id: apply-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: v2-deploy-not-run
+    step_type: guest_command
+    target: guest
+    command: 'sudo cat /var/tmp/on-demand/runs; test "$(sudo grep -cx deploy /var/tmp/on-demand/runs)" -eq 1 && test "$(sudo grep -cx fetch /var/tmp/on-demand/runs)" -eq 1 && grep -qx "Environment=DEPLOY_REVISION=2" /etc/containers/systemd/site-deploy.container'
+assertions:
+  - assertion_id: init-v1-succeeded
+    assertion_type: step_exit_code_is
+    target: init-v1
+    expected_state: "0"
+    failure_message: Init of pipeline-v1 did not exit successfully.
+  - assertion_id: apply-v1-converged
+    assertion_type: step_stdout_contains
+    target: apply-v1
+    expected_state: "Outcome: converged"
+    failure_message: Installing the on-demand containers did not converge.
+  - assertion_id: apply-v1-again-converged
+    assertion_type: step_stdout_contains
+    target: apply-v1-again
+    expected_state: "Outcome: converged"
+    failure_message: Re-applying with both jobs inactive and never run did not converge.
+  - assertion_id: v1-host-state
+    assertion_type: step_exit_code_is
+    target: v1-host-state
+    expected_state: "0"
+    failure_message: After install, site-fetch.timer was not active, a job unit was not loaded, or a job had run.
+  - assertion_id: run-fetch-succeeded
+    assertion_type: step_exit_code_is
+    target: run-fetch
+    expected_state: "0"
+    failure_message: Running site-fetch.service by hand failed.
+  - assertion_id: apply-after-fetch-converged
+    assertion_type: step_stdout_contains
+    target: apply-after-fetch
+    expected_state: "Outcome: converged"
+    failure_message: Apply after a successful job run did not converge.
+  - assertion_id: fetch-ran-once
+    assertion_type: step_exit_code_is
+    target: fetch-ran-once
+    expected_state: "0"
+    failure_message: The runs file did not hold exactly one fetch run after the apply.
+  - assertion_id: fail-deploy-failed
+    assertion_type: step_exit_code_is
+    target: fail-deploy
+    expected_state: "0"
+    failure_message: Starting site-deploy.service with the fail flag did not fail.
+  - assertion_id: plan-failed-succeeded
+    assertion_type: step_exit_code_is
+    target: plan-failed
+    expected_state: "0"
+    failure_message: Plan with a failed on-demand unit did not exit successfully.
+  - assertion_id: plan-shows-failed-run
+    assertion_type: step_stdout_contains
+    target: plan-failed
+    expected_state: "last run failed: exit-code; on-demand units are not started by core-ops"
+    failure_message: Plan did not report the failed last run of site-deploy.service.
+  - assertion_id: apply-failed-exits-1
+    assertion_type: step_exit_code_is
+    target: apply-failed
+    expected_state: "0"
+    failure_message: Apply with a failed on-demand unit did not exit 1.
+  - assertion_id: deploy-not-retried
+    assertion_type: step_exit_code_is
+    target: deploy-ran-once
+    expected_state: "0"
+    failure_message: Apply started site-deploy.service again after its failed run.
+  - assertion_id: reset-deploy-succeeded
+    assertion_type: step_exit_code_is
+    target: reset-deploy
+    expected_state: "0"
+    failure_message: Clearing the fail flag or resetting site-deploy.service failed.
+  - assertion_id: init-v2-succeeded
+    assertion_type: step_exit_code_is
+    target: init-v2
+    expected_state: "0"
+    failure_message: Init of pipeline-v2 did not exit successfully.
+  - assertion_id: apply-v2-converged
+    assertion_type: step_stdout_contains
+    target: apply-v2
+    expected_state: "Outcome: converged"
+    failure_message: Applying the changed on-demand container did not converge.
+  - assertion_id: v2-deploy-not-run
+    assertion_type: step_exit_code_is
+    target: v2-deploy-not-run
+    expected_state: "0"
+    failure_message: Changing site-deploy.container ran a job or did not write the new definition.

@@ -1,0 +1,16 @@
+[Unit]
+Description=Verification on-demand job marked for activation by another job
+
+[Container]
+Image=docker.io/library/caddy:2.10.2-alpine
+ContainerName=site-deploy
+Exec=sh -c "echo deploy >> /data/runs && test ! -e /data/fail"
+Environment=DEPLOY_REVISION=2
+Volume=/var/tmp/on-demand:/data:z
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/mkdir -p /var/tmp/on-demand
+
+[X-CoreOps]
+Activation=on-demand

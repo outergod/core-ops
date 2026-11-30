@@ -169,6 +169,10 @@ A stem ending in `@` is a template: `site-build@.container`, `cache@.volume`, `l
 - A container cannot reference a template volume or network by file name. Wire it by hand: `Requires=` and `After=cache-volume@%i.service`, plus `Volume=systemd-cache-%i:/cache`.
 - Two files must not share a runtime unit name (`data.volume` and `data-volume.container` both become `data-volume.service`).
 
+### On-demand containers (jobs)
+
+A container is on-demand when its quadlet sets `[X-CoreOps]` `Activation=on-demand`, or when a desired, non-template `.timer` or `.path` names its service (`Unit=`, else `<stem>.service`). Use the marker for jobs that something core-ops cannot see starts, such as another job. core-ops writes, reloads and removes an on-demand container but never starts or restarts it; its trigger runs it. It is healthy when systemd loaded it and its last run succeeded (`Result=success`), even while `inactive`. A failed last run keeps the host not converged until a later run succeeds or someone runs `systemctl reset-failed <unit>`. `Activation=` accepts only `on-demand`, and only in `.container` files.
+
 ---
 
 ## 6. Host overlay semantics
@@ -246,6 +250,8 @@ The drop-in directory MUST live in the same payload-kind subtree as its parent u
 | **Unsupported template** | a `.pod` or `.mount` stem ending in `@` | "template unit not supported: <path>" |
 | **Instance file** | a `.volume`, `.network` or `.pod` stem with text after `@` | "template instance file not supported: <path>" |
 | **Runtime unit conflict** | two files compile to the same runtime unit | "runtime unit conflict: <unit> (<a>, <b>)" |
+| **Activation value** | `[X-CoreOps] Activation=` other than `on-demand` | "unsupported X-CoreOps Activation value in <unit>: <value>" |
+| **Activation kind** | `[X-CoreOps] Activation=` outside a `.container` | "X-CoreOps Activation is supported only in .container quadlets: <unit>" |
 
 Plus the per-key rules covered in §3, §4, and §6.
 

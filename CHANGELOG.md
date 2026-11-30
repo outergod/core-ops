@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on Keep a Changelog, and this project uses semantic
 versioning for public release policy decisions.
 
+## [3.3.0] - 2026-11-30
+
+### Changed
+
+- Run-once containers triggered by a managed timer or path, or marked `[X-CoreOps] Activation=on-demand`, are no longer started on deploy or recovered when inactive; a failed last run (`Result=`) is reported instead.
+
 ## [3.2.1] - 2026-11-30
 
 ### Changed

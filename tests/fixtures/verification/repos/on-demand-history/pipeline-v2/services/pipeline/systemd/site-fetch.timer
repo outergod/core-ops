@@ -1,0 +1,9 @@
+[Unit]
+Description=Verification timer that triggers site-fetch.service
+
+[Timer]
+OnActiveSec=1d
+Unit=site-fetch.service
+
+[Install]
+WantedBy=timers.target

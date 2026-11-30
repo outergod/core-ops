@@ -460,3 +460,181 @@ fn live_apply_reports_a_failed_service_start_on_the_socket_entry() {
     assert!(block.contains("failed"), "{transcript}");
     assert!(block.contains("(service traefik.service)"), "{transcript}");
 }
+
+// ── On-demand units (unit-activation) ──
+
+const FETCH_CONTAINER: &str = "[Container]\nImage=docker.io/library/alpine\nExec=true\n\n[Service]\nType=oneshot\n";
+const FETCH_TIMER: &str = "[Timer]\nOnActiveSec=1d\nUnit=site-fetch.service\n\n[Install]\nWantedBy=timers.target\n";
+
+/// A host whose `systemctl` logs every call and reports `site-fetch.service`
+/// with `fetch_state` (`ActiveState LoadState Result`), and every other unit
+/// active, loaded and successful.
+fn on_demand_host(prefix: &str, fetch_state: [&str; 3]) -> SocketHost {
+    let root = temp_dir(prefix);
+    let systemd = root.join("systemd");
+    let quadlets = root.join("quadlets");
+    fs::create_dir_all(&systemd).expect("systemd dir");
+    fs::create_dir_all(&quadlets).expect("quadlet dir");
+    let log_path = root.join("systemctl.log");
+    let [active, load, result] = fetch_state;
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> \"{log}\"\nif [ \"$1\" = show ]; then\n  if [ \"$2\" = site-fetch.service ]; then\n    printf 'ActiveState={active}\\nUnitFileState=static\\nLoadState={load}\\nResult={result}\\n'\n  else\n    printf 'ActiveState=active\\nUnitFileState=enabled\\nLoadState=loaded\\nResult=success\\n'\n  fi\nfi\nexit 0\n",
+        log = log_path.display()
+    );
+    let bin = root.join("systemctl");
+    fs::write(&bin, script).expect("write stub");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let previous = std::env::var("PATH").unwrap_or_default();
+    std::env::set_var("PATH", format!("{}:{}", root.display(), previous));
+    std::env::set_var("CORE_OPS_SYSTEMD_UNIT_DIR", &systemd);
+    SocketHost {
+        _path: PathGuard { previous },
+        _unit_dir: UnitDirGuard,
+        root,
+        log_path,
+        quadlets,
+    }
+}
+
+fn site_fetch_workloads() -> Vec<Workload> {
+    use core_ops::core::types::QuadletType;
+    vec![
+        Workload {
+            name: "site-fetch".to_string(),
+            quadlet_type: QuadletType::Container,
+            quadlet_contents: FETCH_CONTAINER.to_string(),
+            systemd_unit_name: "site-fetch.container".to_string(),
+            enabled_state: EnabledState::Enabled,
+            restart_policy: RestartPolicy::Always,
+        },
+        Workload {
+            name: "site-fetch".to_string(),
+            quadlet_type: QuadletType::Timer,
+            quadlet_contents: FETCH_TIMER.to_string(),
+            systemd_unit_name: "site-fetch.timer".to_string(),
+            enabled_state: EnabledState::Enabled,
+            restart_policy: RestartPolicy::Always,
+        },
+    ]
+}
+
+#[test]
+fn observation_reads_load_state_and_result() {
+    use core_ops::core::types::{Boundaries, BoundaryScope, DesiredState, Invariant, UnitActiveState};
+    use core_ops::io::observed::read_observed_state;
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let host = on_demand_host("core_ops_on_demand_observe", ["failed", "loaded", "exit-code"]);
+    fs::write(host.quadlets.join("site-fetch.container"), FETCH_CONTAINER).expect("container");
+    fs::write(
+        host.root.join("systemd/site-fetch.timer"),
+        format!("{MARKER}{FETCH_TIMER}"),
+    )
+    .expect("timer");
+    let desired = DesiredState {
+        repository_ref: "repo".to_string(),
+        revision_id: "rev".to_string(),
+        requested_repository: None,
+        requested_ref: None,
+        workloads: site_fetch_workloads(),
+        mount_declarations: Vec::new(),
+        mount_dependencies: Vec::new(),
+        managed_config_paths: Vec::new(),
+        managed_config_roots: Vec::new(),
+        invariants: vec![Invariant::BoundariesDeclared, Invariant::DeterministicPlan],
+        boundaries: Boundaries {
+            scopes: vec![BoundaryScope::QuadletSystemd],
+        },
+    };
+    let observed = read_observed_state(&host.quadlets, Some(&desired), None).expect("observed");
+
+    let fetch = observed
+        .units
+        .iter()
+        .find(|unit| unit.unit_name == "site-fetch.service")
+        .expect("site-fetch.service observed");
+    assert_eq!(fetch.active_state, UnitActiveState::Failed);
+    assert_eq!(fetch.load_state.as_deref(), Some("loaded"));
+    assert_eq!(fetch.result.as_deref(), Some("exit-code"));
+    let timer = observed
+        .units
+        .iter()
+        .find(|unit| unit.unit_name == "site-fetch.timer")
+        .expect("site-fetch.timer observed");
+    assert_eq!(timer.load_state.as_deref(), Some("loaded"));
+    assert_eq!(timer.result.as_deref(), Some("success"));
+    let log = fs::read_to_string(&host.log_path).expect("log");
+    assert!(
+        log.contains("show site-fetch.service --property=ActiveState,UnitFileState,LoadState,Result"),
+        "{log}"
+    );
+}
+
+/// Runs a live `core-ops apply` of a source repository with
+/// `site-fetch.container` and its `site-fetch.timer`.
+fn live_apply_site_fetch(
+    host: &SocketHost,
+) -> (
+    Result<core_ops::cli::apply::ApplyReportBundle, core_ops::core::errors::CoreError>,
+    String,
+) {
+    use core_ops::cli::apply::{apply_with_report_streaming, ApplyTarget};
+    use core_ops::cli::report::ApplyHumanMode;
+    use core_ops::io::repo::HOST_OVERRIDE_ENV;
+    std::env::set_var(HOST_OVERRIDE_ENV, "example-host");
+    let repo = host.root.join("repo");
+    if !repo.exists() {
+        let quadlet = repo.join("services/pipeline/quadlet");
+        let systemd = repo.join("services/pipeline/systemd");
+        fs::create_dir_all(&quadlet).expect("quadlet dir");
+        fs::create_dir_all(&systemd).expect("systemd dir");
+        fs::write(quadlet.join("site-fetch.container"), FETCH_CONTAINER).expect("container");
+        fs::write(systemd.join("site-fetch.timer"), FETCH_TIMER).expect("timer");
+        fs::create_dir_all(repo.join("hosts/example-host")).expect("hosts");
+        fs::write(
+            repo.join("hosts/example-host/host.yaml"),
+            "host: example-host\nservices:\n  - pipeline\n",
+        )
+        .expect("host.yaml");
+    }
+    let rev = crate::integration::source_repo_support::git_init_commit(&repo);
+
+    let mut transcript = String::new();
+    let result = apply_with_report_streaming(
+        &ApplyTarget::initd(repo.to_str().unwrap(), &rev, Some(host.root.join("status.json"))),
+        &host.quadlets,
+        true,
+        false,
+        ApplyHumanMode::Default,
+        |chunk| transcript.push_str(chunk),
+    );
+    (result, strip_ansi(&transcript))
+}
+
+#[test]
+fn live_apply_starts_the_timer_but_never_its_on_demand_service() {
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let _host_guard = crate::integration::source_repo_support::HostGuard::capture();
+    let host = on_demand_host("core_ops_on_demand_live", ["inactive", "loaded", "success"]);
+
+    let (result, transcript) = live_apply_site_fetch(&host);
+    let output = result.unwrap_or_else(|err| panic!("apply failed: {err}\n{transcript}"));
+    assert_eq!(output.result.run.summary, "converged", "{transcript}");
+    let first = host.mutations();
+    assert!(first.contains(&"start site-fetch.timer".to_string()), "{first:?}");
+    assert!(
+        !first.iter().any(|call| call.contains("site-fetch.service") && !call.starts_with("show")),
+        "{first:?}"
+    );
+
+    let (result, transcript) = live_apply_site_fetch(&host);
+    let output = result.unwrap_or_else(|err| panic!("second apply failed: {err}\n{transcript}"));
+    assert_eq!(output.result.run.summary, "converged", "{transcript}");
+    let second = host.mutations()[first.len()..].to_vec();
+    assert!(
+        !second.iter().any(|call| call.starts_with("start") || call.starts_with("restart")),
+        "{second:?}"
+    );
+}

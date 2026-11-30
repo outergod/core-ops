@@ -4,7 +4,7 @@ use crate::core::types::{
     ObservedState, QuadletType, UnitActiveState, VerificationResult, VerificationStatus, Workload,
 };
 use crate::core::unit::{is_template_unit_file, systemd_unit_for_quadlet_file};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub fn verify_state(desired: &DesiredState, observed: &ObservedState) -> Vec<VerificationResult> {
@@ -23,6 +23,7 @@ pub fn verify_state(desired: &DesiredState, observed: &ObservedState) -> Vec<Ver
         })
         .collect();
     let socket_triggers = socket_trigger_map(&desired.workloads);
+    let on_demand = on_demand_workload_units(&desired.workloads);
     desired
         .workloads
         .iter()
@@ -33,6 +34,10 @@ pub fn verify_state(desired: &DesiredState, observed: &ObservedState) -> Vec<Ver
             ) && !is_template_unit_file(&workload.systemd_unit_name)
         })
         .map(|workload| {
+            let unit_name = systemd_unit_for_quadlet_file(&workload.systemd_unit_name);
+            if on_demand.contains(&unit_name) {
+                return verify_on_demand(unit_name, observed);
+            }
             verify_workload(
                 workload.quadlet_type.clone(),
                 &workload.systemd_unit_name,
@@ -140,6 +145,92 @@ fn last_socket_assignment<'a>(socket: &'a Workload, all: &'a [Workload], key: &s
             };
             let name = name.trim_end();
             if name == key || name == lower {
+                current = Some(value.trim());
+            }
+        }
+    }
+    current
+}
+
+/// Runtime unit names of the desired `.container` units that are on-demand
+/// (unit-activation/On-demand unit recognition): marked `[X-CoreOps]
+/// Activation=on-demand`, or named as the target of a desired non-template
+/// `.timer` or `.path`. Each input is a desired unit's file name, quadlet type
+/// and contents. Template containers are never on-demand: their instances are
+/// already outside core-ops' activation.
+pub fn on_demand_units<'a>(
+    units: impl IntoIterator<Item = (&'a str, &'a QuadletType, &'a str)>,
+) -> BTreeSet<String> {
+    let units: Vec<_> = units.into_iter().collect();
+    let containers: BTreeSet<String> = units
+        .iter()
+        .filter(|(name, kind, _)| **kind == QuadletType::Container && !is_template_unit_file(name))
+        .map(|(name, _, _)| systemd_unit_for_quadlet_file(name))
+        .collect();
+    let mut on_demand = BTreeSet::new();
+    for (name, kind, contents) in &units {
+        let target = match kind {
+            QuadletType::Container if !is_template_unit_file(name) => {
+                if last_section_assignment(contents, "X-CoreOps", "Activation")
+                    != Some(ON_DEMAND_ACTIVATION)
+                {
+                    continue;
+                }
+                systemd_unit_for_quadlet_file(name)
+            }
+            QuadletType::Timer | QuadletType::Path if !is_template_unit_file(name) => {
+                let section = if **kind == QuadletType::Timer { "Timer" } else { "Path" };
+                match last_section_assignment(contents, section, "Unit") {
+                    Some(unit) if !unit.is_empty() => unit.to_string(),
+                    _ => {
+                        let stem = name.rsplit_once('.').map_or(*name, |(stem, _)| stem);
+                        format!("{stem}.service")
+                    }
+                }
+            }
+            _ => continue,
+        };
+        if containers.contains(&target) {
+            on_demand.insert(target);
+        }
+    }
+    on_demand
+}
+
+/// [`on_demand_units`] over desired workloads.
+pub fn on_demand_workload_units(workloads: &[Workload]) -> BTreeSet<String> {
+    on_demand_units(workloads.iter().map(|workload| {
+        (
+            workload.systemd_unit_name.as_str(),
+            &workload.quadlet_type,
+            workload.quadlet_contents.as_str(),
+        )
+    }))
+}
+
+/// The only value `[X-CoreOps] Activation=` accepts.
+pub const ON_DEMAND_ACTIVATION: &str = "on-demand";
+
+/// The last assignment of `key` inside `[section]` of unit `contents`
+/// (trimmed, possibly empty), allowing whitespace around `=` and skipping
+/// comment lines.
+pub fn last_section_assignment<'a>(contents: &'a str, section: &str, key: &str) -> Option<&'a str> {
+    let mut in_section = false;
+    let mut current = None;
+    for raw_line in contents.lines() {
+        let line = raw_line.trim();
+        if line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some(header) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+            in_section = header.trim() == section;
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        if let Some((name, value)) = line.split_once('=') {
+            if name.trim_end() == key {
                 current = Some(value.trim());
             }
         }
@@ -355,6 +446,26 @@ fn verify_workload(
         (_, None) => failure(unit_name, "unit not found"),
     }
 }
+
+/// unit-activation/On-demand unit health: a loaded unit whose last run
+/// succeeded passes, whatever its active state.
+fn verify_on_demand(unit_name: String, observed: &ObservedState) -> VerificationResult {
+    let unit = observed.units.iter().find(|unit| unit.unit_name == unit_name);
+    let Some(unit) = unit.filter(|unit| unit.load_state.as_deref() == Some("loaded")) else {
+        return failure(unit_name, "unit not found");
+    };
+    match unit.result.as_deref() {
+        Some("success") => success(unit_name),
+        result => failure(
+            unit_name,
+            &format!("{ON_DEMAND_FAILURE_PREFIX}{}", result.unwrap_or("unknown")),
+        ),
+    }
+}
+
+/// Verification detail prefix of an on-demand unit whose last run failed,
+/// followed by its systemd `Result` (`last run failed: exit-code`).
+pub const ON_DEMAND_FAILURE_PREFIX: &str = "last run failed: ";
 
 fn is_target_path_mounted(target_path: &str) -> bool {
     let mountinfo_path = std::env::var("CORE_OPS_MOUNTINFO_PATH")

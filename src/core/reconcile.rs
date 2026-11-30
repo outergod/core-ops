@@ -14,7 +14,7 @@ use crate::core::types::{
     VerificationStatus, Workload,
 };
 use crate::core::unit::{is_template_unit_file, systemd_unit_for_quadlet_file};
-use crate::core::verify::{evaluate_convergence, verify_state};
+use crate::core::verify::{evaluate_convergence, on_demand_workload_units, verify_state};
 use crate::io::state::{
     latest_retained_snapshot_for_scope, resolve_rollback_target, retained_snapshot_for_target,
 };
@@ -262,10 +262,11 @@ fn augment_plan_with_recovery_actions(
     desired: &DesiredState,
     verification_results: &[VerificationResult],
 ) -> ReconciliationPlan {
+    let on_demand = on_demand_workload_units(&desired.workloads);
     let recoverable_targets = desired
         .workloads
         .iter()
-        .filter(|workload| workload_supports_runtime_recovery(workload))
+        .filter(|workload| workload_supports_runtime_recovery(workload, &on_demand))
         .map(|workload| workload.systemd_unit_name.as_str())
         .collect::<std::collections::BTreeSet<_>>();
 
@@ -309,11 +310,17 @@ fn augment_plan_with_recovery_actions(
     plan
 }
 
-fn workload_supports_runtime_recovery(workload: &Workload) -> bool {
+/// On-demand units are never started by core-ops, not even to recover them
+/// (unit-activation/On-demand activation guard).
+fn workload_supports_runtime_recovery(
+    workload: &Workload,
+    on_demand: &std::collections::BTreeSet<String>,
+) -> bool {
     !matches!(
         workload.quadlet_type,
         QuadletType::ConfigFile | QuadletType::SocketDropIn
     ) && !is_template_unit_file(&workload.systemd_unit_name)
+        && !on_demand.contains(&systemd_unit_for_quadlet_file(&workload.systemd_unit_name))
 }
 
 pub fn reconcile_deterministic_plan(

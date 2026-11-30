@@ -693,7 +693,7 @@ fn query_unit_state(unit: &str) -> Result<Option<ObservedUnit>, ObservedError> {
     let output = Command::new("systemctl")
         .arg("show")
         .arg(unit)
-        .arg("--property=ActiveState,UnitFileState")
+        .arg("--property=ActiveState,UnitFileState,LoadState,Result")
         .arg("--no-page")
         .output()
         .map_err(|err| ObservedError::SystemdQueryFailed(err.to_string()))?;
@@ -709,6 +709,8 @@ fn query_unit_state(unit: &str) -> Result<Option<ObservedUnit>, ObservedError> {
                 unit_name: unit.to_string(),
                 active_state: UnitActiveState::Inactive,
                 enabled_state: EnabledState::Disabled,
+                load_state: Some("not-found".to_string()),
+                result: None,
             }));
         }
         return Err(ObservedError::SystemdQueryFailed(stderr.to_string()));
@@ -722,6 +724,8 @@ fn query_unit_state(unit: &str) -> Result<Option<ObservedUnit>, ObservedError> {
         unit_name: unit.to_string(),
         active_state: map_active_state(active),
         enabled_state: map_enabled_state(enabled),
+        load_state: parse_property(&stdout, "LoadState").map(str::to_string),
+        result: parse_property(&stdout, "Result").map(str::to_string),
     }))
 }
 

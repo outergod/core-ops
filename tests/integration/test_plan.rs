@@ -853,6 +853,8 @@ fn active_unit(unit_name: &str) -> ObservedUnit {
         unit_name: unit_name.to_string(),
         active_state: UnitActiveState::Active,
         enabled_state: EnabledState::Enabled,
+        load_state: None,
+        result: None,
     }
 }
 
@@ -861,6 +863,8 @@ fn inactive_unit(unit_name: &str) -> ObservedUnit {
         unit_name: unit_name.to_string(),
         active_state: UnitActiveState::Inactive,
         enabled_state: EnabledState::Enabled,
+        load_state: None,
+        result: None,
     }
 }
 
@@ -1956,4 +1960,73 @@ fn socket_change_while_its_service_is_inactive_leaves_the_consumer_unchanged() {
     let (machine, summary) =
         plan_socket_change_with_unchanged_consumer(inactive_unit("app.service"));
     assert_consumer_is_unchanged(&machine, &summary);
+}
+
+// ── On-demand units (operator-output) ──
+
+const DEPLOY: &str =
+    "[Container]\nImage=a\n\n[Service]\nType=oneshot\n\n[X-CoreOps]\nActivation=on-demand\n";
+
+fn failed_unit(unit_name: &str, result: &str) -> ObservedUnit {
+    ObservedUnit {
+        unit_name: unit_name.to_string(),
+        active_state: UnitActiveState::Failed,
+        enabled_state: EnabledState::Disabled,
+        load_state: Some("loaded".to_string()),
+        result: Some(result.to_string()),
+    }
+}
+
+#[test]
+fn plan_prints_the_failed_run_of_an_on_demand_unit() {
+    let deploy = unit_file("site-deploy.container", QuadletType::Container, DEPLOY);
+    let (machine, summary) = plan_with_units(
+        vec![deploy.clone()],
+        vec![deploy],
+        vec![failed_unit("site-deploy.service", "exit-code")],
+    );
+
+    let unchanged = summary
+        .find("Unchanged")
+        .unwrap_or_else(|| panic!("{summary}"));
+    let entry = summary[unchanged..]
+        .find("container/site-deploy.container")
+        .map(|at| unchanged + at)
+        .unwrap_or_else(|| panic!("{summary}"));
+    let line = "\n    last run failed: exit-code; on-demand units are not started by core-ops\n";
+    let line_at = summary.find(line).unwrap_or_else(|| panic!("{summary}"));
+    assert!(entry < line_at, "{summary}");
+    assert_eq!(
+        summary[entry..line_at].matches('\n').count(),
+        0,
+        "line must follow the entry directly: {summary}"
+    );
+
+    let entry = entry_for(&machine, "site-deploy.container");
+    assert_eq!(entry["action"], "no_op", "{machine}");
+    let causes = entry["causes"].as_array().expect("causes");
+    assert_eq!(causes.len(), 1, "{machine}");
+    assert_eq!(causes[0]["kind"], "runtime_variance", "{machine}");
+    assert_eq!(
+        causes[0]["summary"], "on-demand unit's last run failed: exit-code",
+        "{machine}"
+    );
+    assert_eq!(machine["summary"]["changed_count"], 0, "{machine}");
+    assert_eq!(machine["summary"]["unchanged_count"], 1, "{machine}");
+    assert_eq!(machine["summary"]["blocked_count"], 0, "{machine}");
+}
+
+#[test]
+fn plan_prints_nothing_beneath_a_successful_on_demand_unit() {
+    let deploy = unit_file("site-deploy.container", QuadletType::Container, DEPLOY);
+    let mut unit = failed_unit("site-deploy.service", "success");
+    unit.active_state = UnitActiveState::Inactive;
+    let (machine, summary) = plan_with_units(vec![deploy.clone()], vec![deploy], vec![unit]);
+    assert!(!summary.contains("last run failed"), "{summary}");
+    let entry = entry_for(&machine, "site-deploy.container");
+    assert_eq!(entry["action"], "no_op", "{machine}");
+    assert!(
+        entry["causes"].as_array().is_none_or(|causes| causes.is_empty()),
+        "{machine}"
+    );
 }

@@ -110,6 +110,8 @@ fn degraded_mount_failure_is_deterministic() {
             unit_name: "var-lib-immich-media.mount".to_string(),
             active_state: UnitActiveState::Active,
             enabled_state: EnabledState::Enabled,
+            load_state: None,
+            result: None,
         }],
         workloads: desired.workloads.clone(),
         template_instances: Default::default(),
@@ -128,4 +130,88 @@ fn degraded_mount_failure_is_deterministic() {
 
     assert_eq!(first.run.summary, "mount degraded");
     assert_eq!(first.run.summary, second.run.summary);
+}
+
+// ── Activation marker validation (unit-activation) ──
+
+fn evaluate_artifact(
+    name: &str,
+    quadlet_type: QuadletType,
+    contents: &str,
+) -> Result<core_ops::core::evaluate::EvaluationOutput, String> {
+    let service = ServiceDefinition {
+        name: "pipeline".to_string(),
+        config_root: "pipeline".to_string(),
+        artifacts: vec![ArtifactSource {
+            name: name.to_string(),
+            quadlet_type,
+            contents: contents.to_string(),
+            source_path: format!("/services/pipeline/quadlet/{name}"),
+        }],
+        base_dropins: Vec::new(),
+        config_files: Vec::new(),
+    };
+    let mut services = BTreeMap::new();
+    services.insert("pipeline".to_string(), service);
+    let input = EvaluationInput {
+        host: HostDeclaration {
+            host: "test-vm".to_string(),
+            services: vec!["pipeline".to_string()],
+        },
+        catalog: ServiceCatalog { services },
+        overlays: HostOverlaySet {
+            host: "test-vm".to_string(),
+            overrides: Vec::new(),
+            config_overrides: Vec::new(),
+        },
+    };
+    evaluate_desired_state(&input).map_err(|err| err.to_string())
+}
+
+#[test]
+fn unknown_activation_value_fails_the_load() {
+    let err = evaluate_artifact(
+        "site-deploy.container",
+        QuadletType::Container,
+        "[Container]\nImage=alpine\n\n[X-CoreOps]\nActivation=lazy\n",
+    )
+    .expect_err("must fail");
+    assert!(
+        err.contains("unsupported X-CoreOps Activation value in site-deploy.container: lazy"),
+        "{err}"
+    );
+}
+
+#[test]
+fn activation_marker_on_a_volume_fails_the_load() {
+    let err = evaluate_artifact(
+        "cache.volume",
+        QuadletType::Volume,
+        "[Volume]\n\n[X-CoreOps]\nActivation=on-demand\n",
+    )
+    .expect_err("must fail");
+    assert!(
+        err.contains("X-CoreOps Activation is supported only in .container quadlets: cache.volume"),
+        "{err}"
+    );
+}
+
+#[test]
+fn activation_marker_on_a_template_container_loads() {
+    evaluate_artifact(
+        "site-build@.container",
+        QuadletType::Container,
+        "[Container]\nImage=alpine\n\n[X-CoreOps]\nActivation=on-demand\n",
+    )
+    .expect("template with marker loads");
+}
+
+#[test]
+fn unrelated_x_coreops_key_in_a_container_still_loads() {
+    evaluate_artifact(
+        "app.container",
+        QuadletType::Container,
+        "[Container]\nImage=alpine\n\n[X-CoreOps]\nSomethingElse=1\n",
+    )
+    .expect("unrelated X-CoreOps key loads");
 }
