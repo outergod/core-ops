@@ -84,6 +84,10 @@ A socket whose `Accept=` resolves to true, across the base unit and its desired 
 - **WHEN** `echo.socket` changes and its desired drop-in `10-accept.conf` sets `Accept=true`
 - **THEN** the plan restarts only `echo.socket`
 
+#### Scenario: Whitespace around the Accept assignment
+- **WHEN** `echo.socket` changes and its desired drop-in sets `Accept = yes`
+- **THEN** the plan restarts only `echo.socket`
+
 ## MODIFIED Requirements
 
 ### Requirement: Socket drop-in changes restart the socket
@@ -111,3 +115,22 @@ A container is socket-activated when a `.socket` with the same stem is in desire
 #### Scenario: Socket changes while its container's service is inactive
 - **WHEN** `app.socket` changes, `app.container` is unchanged and `app.service` is inactive
 - **THEN** the plan restarts `app.socket` and contains no start of `app.service`
+
+### Requirement: Socket-activated service verification
+core-ops SHALL accept an inactive service as verified when at least one `.socket` that activates it is active, and SHALL never accept a failed service. A socket activates the service named by the last `Service=` assignment across the base unit and its desired drop-ins in file-name order; with no assignment, or after an empty `Service=`, it activates `<socket-stem>.service`.
+
+#### Scenario: Inactive service behind active socket
+- **WHEN** `traefik.service` is inactive and `traefik.socket`, which activates it, is active
+- **THEN** verification of the service succeeds
+
+#### Scenario: Failed service behind active socket
+- **WHEN** `traefik.service` is failed and its socket is active
+- **THEN** verification of the service fails
+
+#### Scenario: Drop-in overrides the activated service
+- **WHEN** `http.socket` has `Service=a.service` and its drop-in `20-x.conf` sets `Service=b.service`
+- **THEN** `http.socket` is treated as activating `b.service`
+
+#### Scenario: Whitespace around the assignment
+- **WHEN** `http.socket` contains `Service = traefik.service`
+- **THEN** `http.socket` is treated as activating `traefik.service`

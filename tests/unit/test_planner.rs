@@ -1586,3 +1586,48 @@ fn template_socket_drop_in_change_never_brackets_a_shared_service() {
     let plan = plan(&desired, &observed).expect("plan");
     assert!(activation_targets(&plan).is_empty(), "{:?}", actions_of(&plan));
 }
+
+#[test]
+fn whitespace_around_the_service_assignment_names_the_bracketed_service() {
+    let desired = desired_state(vec![socket(
+        "http.socket",
+        "[Socket]\nListenStream=127.0.0.1:80\nService = traefik.service\n",
+    )]);
+    let observed = with_unit(
+        with_unit(
+            observed_state(vec![socket(
+                "http.socket",
+                "[Socket]\nListenStream=80\nService = traefik.service\n",
+            )]),
+            "traefik.service",
+            UnitActiveState::Active,
+        ),
+        "http.service",
+        UnitActiveState::Active,
+    );
+    assert_eq!(
+        actions_of(&plan(&desired, &observed).expect("plan")),
+        vec![
+            step(WriteQuadlet, "http.socket"),
+            step(ReloadSystemd, "http.socket"),
+            step(StopUnit, "traefik.service"),
+            step(RestartUnit, "http.socket"),
+            step(StartUnit, "traefik.service"),
+        ]
+    );
+}
+
+#[test]
+fn whitespace_around_the_accept_assignment_still_skips_the_bracket() {
+    assert_eq!(
+        echo_socket_plan(
+            ["[Socket]\nListenStream=7\n", "[Socket]\nListenStream=127.0.0.1:7\n"],
+            Some("[Socket]\nAccept = yes\n"),
+        ),
+        vec![
+            step(WriteQuadlet, "echo.socket"),
+            step(ReloadSystemd, "echo.socket"),
+            step(RestartUnit, "echo.socket"),
+        ]
+    );
+}

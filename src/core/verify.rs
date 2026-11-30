@@ -110,8 +110,8 @@ pub(crate) fn socket_accepts_connections(socket: &Workload, all: &[Workload]) ->
     })
 }
 
-/// The last assignment of `key` (trimmed, possibly empty) across the base
-/// socket contents and its `SocketDropIn` workloads under
+/// The last assignment of `key` (trimmed, possibly empty, whitespace around
+/// `=` allowed) across the base socket contents and its `SocketDropIn` workloads under
 /// `<socket-unit-name>.d/` in file-name order, skipping comment lines.
 fn last_socket_assignment<'a>(socket: &'a Workload, all: &'a [Workload], key: &str) -> Option<&'a str> {
     let dropin_prefix = format!("{}.d/", socket.systemd_unit_name);
@@ -124,8 +124,7 @@ fn last_socket_assignment<'a>(socket: &'a Workload, all: &'a [Workload], key: &s
         .collect();
     dropins.sort_by(|a, b| a.systemd_unit_name.cmp(&b.systemd_unit_name));
 
-    let exact = format!("{key}=");
-    let lower = exact.to_ascii_lowercase();
+    let lower = key.to_ascii_lowercase();
     let mut current = None;
     for src in std::iter::once(socket.quadlet_contents.as_str())
         .chain(dropins.iter().map(|w| w.quadlet_contents.as_str()))
@@ -135,10 +134,12 @@ fn last_socket_assignment<'a>(socket: &'a Workload, all: &'a [Workload], key: &s
             if line.starts_with('#') || line.starts_with(';') {
                 continue;
             }
-            if let Some(value) = line
-                .strip_prefix(exact.as_str())
-                .or_else(|| line.strip_prefix(lower.as_str()))
-            {
+            // systemd allows whitespace around `=` (`Service = x.service`).
+            let Some((name, value)) = line.split_once('=') else {
+                continue;
+            };
+            let name = name.trim_end();
+            if name == key || name == lower {
                 current = Some(value.trim());
             }
         }

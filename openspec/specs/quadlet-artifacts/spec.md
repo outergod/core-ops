@@ -239,6 +239,10 @@ core-ops SHALL accept an inactive service as verified when at least one `.socket
 - **WHEN** `http.socket` has `Service=a.service` and its drop-in `20-x.conf` sets `Service=b.service`
 - **THEN** `http.socket` is treated as activating `b.service`
 
+#### Scenario: Whitespace around the assignment
+- **WHEN** `http.socket` contains `Service = traefik.service`
+- **THEN** `http.socket` is treated as activating `traefik.service`
+
 ### Requirement: No unit enable or disable
 core-ops SHALL NOT run `systemctl enable` or `systemctl disable` for any unit; boot-time enablement is expressed only through the artifact's own `[Install]` section.
 
@@ -328,4 +332,8 @@ A socket whose `Accept=` resolves to true, across the base unit and its desired 
 
 #### Scenario: Accept set in a drop-in
 - **WHEN** `echo.socket` changes and its desired drop-in `10-accept.conf` sets `Accept=true`
+- **THEN** the plan restarts only `echo.socket`
+
+#### Scenario: Whitespace around the Accept assignment
+- **WHEN** `echo.socket` changes and its desired drop-in sets `Accept = yes`
 - **THEN** the plan restarts only `echo.socket`

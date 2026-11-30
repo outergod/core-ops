@@ -1,0 +1,9 @@
+[Unit]
+Description=Whitespace regression scenario socket for shared.service
+
+[Socket]
+ListenStream=18095
+Service = shared.service
+
+[Install]
+WantedBy=sockets.target

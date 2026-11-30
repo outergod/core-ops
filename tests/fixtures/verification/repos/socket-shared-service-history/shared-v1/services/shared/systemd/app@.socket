@@ -1,0 +1,6 @@
+[Unit]
+Description=Template socket regression scenario (never started itself)
+
+[Socket]
+ListenStream=/run/app-%i.sock
+Service=shared.service
