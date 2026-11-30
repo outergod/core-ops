@@ -1721,3 +1721,24 @@ fn changed_config_still_restarts_a_socket_consumer() {
         )
     );
 }
+
+#[test]
+fn changed_config_named_like_a_socket_still_restarts_its_consumer() {
+    let path = "/etc/app/listener.socket";
+    let app = container(
+        "app.container",
+        &format!("[Container]\nImage=a\nEnvironmentFile={path}\n"),
+    );
+    let config = |contents: &str| file_workload(path, QuadletType::ConfigFile, contents);
+    let mut desired = desired_state(vec![app.clone(), config("B=2\n")]);
+    desired.managed_config_paths = vec![path.to_string()];
+    let observed = observed_state(vec![app, config("B=1\n")]);
+
+    assert_eq!(
+        deterministic_action(&desired, &observed, "app.container"),
+        (
+            DeterministicActionClass::Restart,
+            format!("restart required because {path} changed")
+        )
+    );
+}

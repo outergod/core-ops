@@ -18,7 +18,7 @@
 ## Decisions
 
 ### D1. Exclude every socket dependency, not just the activating socket
-A dependency whose object id ends in `.socket` is never a restart trigger, whatever service the socket activates.
+A dependency that is a socket unit (quadlet type `socket` in the desired snapshot) is never a restart trigger, whatever service the socket activates. The object id alone does not identify a socket: a managed config path such as `/etc/app/listener.socket` ends in `.socket` too and must still trigger restarts.
 - *Why*: the executable plan restarts no socket dependent at all: not the activated service (that gets stop/start on the socket entry) and not a unit that merely orders `After=` the socket. Excluding only the activating socket would keep a phantom restart for every other dependent.
 - *Alternative*: exclude only the socket whose resolved `Service=` names the dependent's runtime unit. Rejected because it leaves the phantom restart for non-activated dependents, and it would need `Service=` resolution over normalized snapshots (contents of the socket and its drop-ins) in the deterministic planner.
 

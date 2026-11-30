@@ -2,7 +2,7 @@
 
 ## 1. Restart rule
 
-- [x] 1.1 In `src/core/planner.rs`, make `restart_trigger_dependency` skip dependencies whose object id ends in `.socket`, leaving the dependency graph and `dependency_context` unchanged (design D1, D2). Verify with `tests/unit/test_planner.rs` deterministic-plan cases for every scenario of quadlet-artifacts "Socket changes restart no dependents": a changed socket with an unchanged `Sockets=`/`After=` consumer gives `no_op`, a newly added socket with an unchanged `Wants=` consumer gives `no_op`, and a changed socket plus a changed consumed config gives `restart` with reason `restart required because /etc/app/env changed`. Verify that the existing deterministic planner tests pass unchanged.
+- [x] 1.1 In `src/core/planner.rs`, make `restart_trigger_dependency` skip dependencies whose desired object has quadlet type `socket` (not every id ending in `.socket`: a managed config path may too), leaving the dependency graph and `dependency_context` unchanged (design D1, D2). Verify with `tests/unit/test_planner.rs` deterministic-plan cases for every scenario of quadlet-artifacts "Socket changes restart no dependents": a changed socket with an unchanged `Sockets=`/`After=` consumer gives `no_op`, a newly added socket with an unchanged `Wants=` consumer gives `no_op`, and a changed socket plus a changed consumed config gives `restart` with reason `restart required because /etc/app/env changed`; a changed managed config `/etc/app/listener.socket` still restarts its consumer. Verify that the existing deterministic planner tests pass unchanged.
 
 ## 2. Plan and apply output
 
