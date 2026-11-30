@@ -1897,3 +1897,16 @@ fn plan_has_no_activated_service_for_a_template_socket() {
     );
     assert!(!summary.contains("will be stopped for the socket change"), "{summary}");
 }
+
+#[test]
+fn plan_has_no_activated_service_for_an_accepting_socket() {
+    let (machine, summary) = plan_with_units(
+        vec![socket_file("echo.socket", "[Socket]\nListenStream=127.0.0.1:7\nAccept=yes\n")],
+        vec![socket_file("echo.socket", "[Socket]\nListenStream=7\nAccept=yes\n")],
+        vec![active_unit("echo.socket"), active_unit("echo.service")],
+    );
+    let entry = entry_for(&machine, "echo.socket");
+    assert_eq!(entry["action"], "update");
+    assert!(entry.get("activated_service").is_none(), "{machine}");
+    assert!(!summary.contains("will be stopped for the socket change"), "{summary}");
+}

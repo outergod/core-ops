@@ -1500,3 +1500,67 @@ fn template_socket_change_with_active_template_service_gets_no_bracket() {
     let plan = plan(&desired, &observed).expect("plan");
     assert!(activation_targets(&plan).is_empty(), "{:?}", actions_of(&plan));
 }
+
+fn echo_socket_plan(socket_contents: [&str; 2], dropin_contents: Option<&str>) -> Vec<(PlanActionType, String)> {
+    let mut desired = vec![socket("echo.socket", socket_contents[1])];
+    let mut host = vec![socket("echo.socket", socket_contents[0])];
+    if let Some(contents) = dropin_contents {
+        desired.push(dropin("echo.socket.d/10-accept.conf", contents));
+        host.push(dropin("echo.socket.d/10-accept.conf", contents));
+    }
+    let observed = with_unit(observed_state(host), "echo.service", UnitActiveState::Active);
+    actions_of(&plan(&desired_state(desired), &observed).expect("plan"))
+}
+
+#[test]
+fn accepting_socket_change_leaves_an_unrelated_same_stem_service_alone() {
+    assert_eq!(
+        echo_socket_plan(
+            [
+                "[Socket]\nListenStream=7\nAccept=yes\n",
+                "[Socket]\nListenStream=127.0.0.1:7\nAccept=yes\n",
+            ],
+            None,
+        ),
+        vec![
+            step(WriteQuadlet, "echo.socket"),
+            step(ReloadSystemd, "echo.socket"),
+            step(RestartUnit, "echo.socket"),
+        ]
+    );
+}
+
+#[test]
+fn accept_set_in_a_drop_in_also_skips_the_service_bracket() {
+    assert_eq!(
+        echo_socket_plan(
+            ["[Socket]\nListenStream=7\n", "[Socket]\nListenStream=127.0.0.1:7\n"],
+            Some("[Socket]\nAccept=true\n"),
+        ),
+        vec![
+            step(WriteQuadlet, "echo.socket"),
+            step(ReloadSystemd, "echo.socket"),
+            step(RestartUnit, "echo.socket"),
+        ]
+    );
+}
+
+#[test]
+fn accept_reset_in_a_drop_in_restores_the_service_bracket() {
+    assert_eq!(
+        echo_socket_plan(
+            [
+                "[Socket]\nListenStream=7\nAccept=yes\n",
+                "[Socket]\nListenStream=127.0.0.1:7\nAccept=yes\n",
+            ],
+            Some("[Socket]\nAccept=\n"),
+        ),
+        vec![
+            step(WriteQuadlet, "echo.socket"),
+            step(ReloadSystemd, "echo.socket"),
+            step(StopUnit, "echo.service"),
+            step(RestartUnit, "echo.socket"),
+            step(StartUnit, "echo.service"),
+        ]
+    );
+}

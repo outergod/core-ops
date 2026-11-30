@@ -85,31 +85,39 @@ fn observed_state_ignores_unmanaged_socket_dropins() {
     assert!(!names.contains(&"alpha.socket.d/20-unknown.conf"));
 }
 
-#[test]
-fn observed_state_includes_unmanaged_socket_service() {
-    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
-    let quadlet_dir = temp_dir("core_ops_socket_service_quadlets");
+/// Observes a host with the given desired sockets, where `systemctl` logs
+/// every call and reports only `active_unit` as active.
+fn observe_with_stub(
+    prefix: &str,
+    sockets: Vec<Workload>,
+    active_unit: &str,
+) -> (DesiredState, core_ops::core::types::ObservedState, String) {
+    let quadlet_dir = temp_dir(&format!("{prefix}_quadlets"));
     std::fs::create_dir_all(&quadlet_dir).expect("create quadlet dir");
-    let systemd_dir = temp_dir("core_ops_socket_service_systemd");
+    let systemd_dir = temp_dir(&format!("{prefix}_systemd"));
     std::fs::create_dir_all(&systemd_dir).expect("create systemd dir");
     std::env::set_var("CORE_OPS_SYSTEMD_UNIT_DIR", &systemd_dir);
     let _guard = EnvGuard {
         key: "CORE_OPS_SYSTEMD_UNIT_DIR",
     };
 
-    // systemctl stub: legacy.service is active, every other unit inactive.
-    let bin_dir = temp_dir("core_ops_socket_service_bin");
+    let bin_dir = temp_dir(&format!("{prefix}_bin"));
     std::fs::create_dir_all(&bin_dir).expect("create bin dir");
+    let log = bin_dir.join("systemctl.log");
     let stub = bin_dir.join("systemctl");
     std::fs::write(
         &stub,
-        "#!/bin/sh\n\
-if [ \"$1\" = show ] && [ \"$2\" = legacy.service ]; then\n\
+        format!(
+            "#!/bin/sh\n\
+echo \"$@\" >> \"{log}\"\n\
+if [ \"$1\" = show ] && [ \"$2\" = {active_unit} ]; then\n\
   printf 'ActiveState=active\\nUnitFileState=static\\n'\n\
 elif [ \"$1\" = show ]; then\n\
   printf 'ActiveState=inactive\\nUnitFileState=disabled\\n'\n\
 fi\n\
 exit 0\n",
+            log = log.display()
+        ),
     )
     .expect("write stub");
     {
@@ -120,20 +128,12 @@ exit 0\n",
     std::env::set_var("PATH", format!("{}:{}", bin_dir.display(), old_path));
     let _path_guard = PathGuard { previous: old_path };
 
-    let socket = Workload {
-        name: "http".to_string(),
-        quadlet_type: QuadletType::Socket,
-        quadlet_contents: "[Socket]\nListenStream=80\nService=legacy.service\n".to_string(),
-        systemd_unit_name: "http.socket".to_string(),
-        enabled_state: EnabledState::Enabled,
-        restart_policy: RestartPolicy::Always,
-    };
     let desired = DesiredState {
         repository_ref: "repo".to_string(),
         revision_id: "rev".to_string(),
         requested_repository: None,
         requested_ref: None,
-        workloads: vec![socket],
+        workloads: sockets,
         mount_declarations: Vec::new(),
         mount_dependencies: Vec::new(),
         managed_config_paths: Vec::new(),
@@ -143,9 +143,35 @@ exit 0\n",
             scopes: vec![BoundaryScope::QuadletSystemd],
         },
     };
-
     let observed = read_observed_state(&quadlet_dir, Some(&desired), Some("obs".to_string()))
         .expect("observed");
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    (desired, observed, calls)
+}
+
+fn unit_workload(unit: &str, quadlet_type: QuadletType, contents: &str) -> Workload {
+    Workload {
+        name: unit.split('.').next().unwrap_or(unit).to_string(),
+        quadlet_type,
+        quadlet_contents: contents.to_string(),
+        systemd_unit_name: unit.to_string(),
+        enabled_state: EnabledState::Enabled,
+        restart_policy: RestartPolicy::Always,
+    }
+}
+
+#[test]
+fn observed_state_includes_unmanaged_socket_service() {
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let (desired, observed, _) = observe_with_stub(
+        "core_ops_socket_service",
+        vec![unit_workload(
+            "http.socket",
+            QuadletType::Socket,
+            "[Socket]\nListenStream=80\nService=legacy.service\n",
+        )],
+        "legacy.service",
+    );
 
     let legacy = observed
         .units
@@ -165,6 +191,40 @@ exit 0\n",
     assert!(verify_state(&desired, &observed)
         .iter()
         .all(|result| !result.target.contains("legacy")));
+}
+
+#[test]
+fn observed_state_does_not_query_the_same_stem_service_of_an_accepting_socket() {
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    for (prefix, sockets) in [
+        (
+            "core_ops_accept_base",
+            vec![unit_workload(
+                "echo.socket",
+                QuadletType::Socket,
+                "[Socket]\nListenStream=7\nAccept=yes\n",
+            )],
+        ),
+        (
+            "core_ops_accept_dropin",
+            vec![
+                unit_workload("echo.socket", QuadletType::Socket, "[Socket]\nListenStream=7\n"),
+                unit_workload(
+                    "echo.socket.d/10-accept.conf",
+                    QuadletType::SocketDropIn,
+                    "[Socket]\nAccept=on\n",
+                ),
+            ],
+        ),
+    ] {
+        let (_, observed, calls) = observe_with_stub(prefix, sockets, "echo.service");
+        assert!(
+            observed.units.iter().all(|unit| unit.unit_name != "echo.service"),
+            "{prefix}: {:?}",
+            observed.units
+        );
+        assert!(!calls.contains("echo.service"), "{prefix}: {calls}");
+    }
 }
 
 struct PathGuard {

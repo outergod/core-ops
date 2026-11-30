@@ -8,7 +8,7 @@ use crate::core::types::{
     ObservedState, ObservedUnit, QuadletType, RestartPolicy, RuntimeVerificationSignal,
     UnitActiveState, Workload,
 };
-use crate::core::verify::effective_socket_target_service;
+use crate::core::verify::{effective_socket_target_service, socket_accepts_connections};
 use crate::io::repo::NATIVE_UNIT_MANAGED_MARKER;
 use crate::core::unit::{
     is_template_unit_file, systemd_unit_for_quadlet_file, template_instance_pattern,
@@ -466,7 +466,8 @@ fn read_systemd_units(
     Ok(units)
 }
 
-/// Resolved `Service=` targets of the desired non-template sockets.
+/// Resolved `Service=` targets of the desired non-template sockets, except
+/// accepting sockets, which activate no shared service.
 fn desired_socket_services(desired: &DesiredState) -> std::collections::BTreeSet<String> {
     desired
         .workloads
@@ -474,6 +475,7 @@ fn desired_socket_services(desired: &DesiredState) -> std::collections::BTreeSet
         .filter(|workload| {
             workload.quadlet_type == QuadletType::Socket
                 && !is_template_unit_file(&workload.systemd_unit_name)
+                && !socket_accepts_connections(workload, &desired.workloads)
         })
         .map(|socket| effective_socket_target_service(socket, &desired.workloads))
         .collect()

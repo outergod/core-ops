@@ -62,12 +62,23 @@ Observed state SHALL include the runtime state of the service each desired socke
 - **THEN** the plan stops `legacy.service`, restarts `http.socket` and starts `legacy.service`, and `legacy.service` has no plan entry and no verification result
 
 #### Scenario: Activated service does not exist
-- **WHEN** `echo.socket` sets `Accept=yes`, changes, and systemd reports `echo.service` as not found
+- **WHEN** `echo.socket` sets no `Service=`, changes, and systemd reports `echo.service` as not found
 - **THEN** `echo.service` counts as inactive and the plan restarts only `echo.socket`
 
 #### Scenario: Activated service names a template
 - **WHEN** `job.socket` changes and its `Service=` resolves to the template unit `job@.service`
 - **THEN** core-ops does not query `job@.service`, counts it as inactive, and the plan restarts only `job.socket`
+
+### Requirement: Accepting sockets activate no shared service
+A socket whose `Accept=` resolves to true, across the base unit and its desired drop-ins with the last assignment winning, SHALL be started or restarted under Socket start and restart sequence without a stop or start of any service on its behalf. Its same-stem service SHALL NOT be observed as Socket service runtime state is observed describes.
+
+#### Scenario: Accepting socket changes while a same-stem service runs
+- **WHEN** `echo.socket` sets `Accept=yes`, changes, and an unrelated `echo.service` is active
+- **THEN** the plan restarts only `echo.socket`, core-ops does not query `echo.service`, and the `echo.socket` entry has no `activated_service`
+
+#### Scenario: Accept set in a drop-in
+- **WHEN** `echo.socket` changes and its desired drop-in `10-accept.conf` sets `Accept=true`
+- **THEN** the plan restarts only `echo.socket`
 
 ## MODIFIED Requirements
 

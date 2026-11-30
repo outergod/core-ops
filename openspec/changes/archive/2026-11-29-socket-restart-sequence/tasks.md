@@ -16,6 +16,7 @@
 - [x] 3.4 Route the drop-in `Remove` path, unreachable today, and the drop-in `Add`/`Change` path through the same socket set, so that they follow the same sequence (design D7). Verify with the existing `plan_restarts_socket_when_socket_dropin_removed` and the new case "Drop-in changed while the service runs" in `tests/unit/test_planner.rs`.
 - [x] 3.5 Add every service that the socket service pass starts or restarts to the config-restart deduplication set (reconciliation "Config restart deduplication", design D6). Verify with a `tests/integration/test_plan.rs` case for "Socket and consumed config change while the service runs": one stop, one start and no config-driven restart of `app.service`.
 - [x] 3.6 Emit the bracket before the activation guard at the end of `plan_with_instance_restarts` (design D9). Verify with a `tests/unit/test_planner.rs` case where `app@.socket` and `app@.container` change while observed active: the plan has no action targeting `app@.service` or `app@.socket` beyond writes and reloads, and the deterministic plan has no `activated_service`.
+- [x] 3.7 Skip the bracket and the service observation for a socket whose `Accept=` resolves to true, including from a drop-in (design D10). Verify with `tests/unit/test_planner.rs` cases (base unit, drop-in, drop-in resetting `Accept=`), a `tests/integration/test_socket_dropins.rs` case showing `echo.service` is never queried, and a `tests/integration/test_plan.rs` case with no `activated_service`.
 
 ## 4. Apply-level integration
 

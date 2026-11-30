@@ -14,7 +14,7 @@ use crate::core::types::{
 };
 use crate::core::unit::{is_template_unit_file, systemd_unit_for_quadlet_file};
 use crate::core::validation::{detect_semantic_dependency_cycle, validate_desired_state};
-use crate::core::verify::effective_socket_target_service;
+use crate::core::verify::{effective_socket_target_service, socket_accepts_connections};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
@@ -248,7 +248,9 @@ fn socket_restart_sequence(
     }
 
     // Services those sockets activate, resolved on desired state, in the
-    // plan order of their first carrier.
+    // plan order of their first carrier. An accepting socket activates no
+    // shared service (quadlet-artifacts/Accepting sockets activate no shared
+    // service), so it only gets its own start or restart.
     let created_sockets: HashSet<&str> = diffs
         .iter()
         .filter(|diff| diff.kind == DiffKind::Add && diff_type(diff) == Some(QuadletType::Socket))
@@ -261,6 +263,9 @@ fn socket_restart_sequence(
         }) else {
             continue;
         };
+        if socket_accepts_connections(workload, &desired.workloads) {
+            continue;
+        }
         let service = effective_socket_target_service(workload, &desired.workloads);
         match services.iter_mut().find(|(known, _)| *known == service) {
             Some((_, list)) => list.push(*carrier),

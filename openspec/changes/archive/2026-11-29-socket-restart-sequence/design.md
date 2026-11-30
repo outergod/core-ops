@@ -96,6 +96,10 @@ The entry of each created or changed socket, or socket drop-in, whose diff trigg
 `support-template-quadlets` (v3.1.0) ends `plan_with_instance_restarts` with an activation guard that drops every start, restart or stop whose target resolves to a template unit (unit-activation "Templates are never activated"). The bracket is made of ordinary actions emitted before that pass, so the guard removes any that target a template: a template socket such as `app@.socket`, or a drop-in under it, gets no bracket. `activated_service` is filled from the action list after the guard, so it never names an action the guard removed. Template instance stops and restarts carry the `template instance of` precondition and are not socket services.
 - *Alternative: skip templates when building the socket set.* Rejected. It repeats the guard's rule in one more place, and the guard already covers rules added later.
 
+### D10. Accepting sockets get no bracket
+A socket whose `Accept=` resolves to true (last assignment across the base unit and its desired drop-ins, as for `Service=`; an empty assignment resets to `no`) is still started or restarted once, but resolves no service: no stop, no start and no observation of `<stem>.service` (quadlet-artifacts "Accepting sockets activate no shared service"). systemd starts one instance per connection for such a socket, does not refuse its start because of an active same-stem service, and rejects `Service=` alongside `Accept=yes`. Found in review of PR #53: the first version bracketed an unrelated active `echo.service`.
+- *Alternative*: leave the bracket, since the restart still succeeds. Rejected because it stops and starts an unrelated service for no reason.
+
 ## Risks / Trade-offs
 
 - **[Activation race]** See Follow-ups (a).
