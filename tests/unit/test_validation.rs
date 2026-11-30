@@ -266,6 +266,7 @@ fn plan_output_validation_rejects_non_sequential_order_indices() {
         },
         entries: vec![PlanEntry {
             instances: Vec::new(),
+            activated_service: None,
             object: ManagedObjectRef {
                 resource_type: "service".to_string(),
                 name: "alpha.service".to_string(),
@@ -320,6 +321,7 @@ fn plan_output_validation_rejects_non_noop_entries_without_causes() {
         },
         entries: vec![PlanEntry {
             instances: Vec::new(),
+            activated_service: None,
             object: ManagedObjectRef {
                 resource_type: "service".to_string(),
                 name: "alpha.service".to_string(),

@@ -1141,3 +1141,493 @@ fn replanning_after_a_template_change_has_no_instance_actions() {
     let plan = plan_with_instance_restarts(&desired, &observed, true).expect("plan");
     assert!(plan.actions.is_empty(), "{:?}", actions_of(&plan));
 }
+
+// ---- Socket start and restart sequence (quadlet-artifacts) ----
+
+use PlanActionType::{ReloadSystemd, RestartUnit, StartUnit, StopUnit, WriteQuadlet};
+
+fn socket(file_name: &str, contents: &str) -> Workload {
+    file_workload(file_name, QuadletType::Socket, contents)
+}
+
+fn container(file_name: &str, contents: &str) -> Workload {
+    file_workload(file_name, QuadletType::Container, contents)
+}
+
+fn dropin(file_name: &str, contents: &str) -> Workload {
+    file_workload(file_name, QuadletType::SocketDropIn, contents)
+}
+
+fn with_unit(mut observed: ObservedState, unit: &str, state: UnitActiveState) -> ObservedState {
+    observed.units.push(ObservedUnit {
+        unit_name: unit.to_string(),
+        active_state: state,
+        enabled_state: EnabledState::Enabled,
+    });
+    observed
+}
+
+fn step(action_type: PlanActionType, target: &str) -> (PlanActionType, String) {
+    (action_type, target.to_string())
+}
+
+fn activations_of(plan: &core_ops::core::types::ReconciliationPlan, unit: &str) -> usize {
+    plan.actions
+        .iter()
+        .filter(|action| {
+            matches!(action.action_type, StartUnit | RestartUnit) && action.target == unit
+        })
+        .count()
+}
+
+const LISTEN_OLD: &str = "[Socket]\nListenStream=8080\n";
+const LISTEN_NEW: &str = "[Socket]\nListenStream=127.0.0.1:8080\n";
+
+fn traefik_socket_plan(state: UnitActiveState) -> core_ops::core::types::ReconciliationPlan {
+    let desired = desired_state(vec![socket("traefik.socket", LISTEN_NEW)]);
+    let observed = with_unit(
+        observed_state(vec![socket("traefik.socket", LISTEN_OLD)]),
+        "traefik.service",
+        state,
+    );
+    plan(&desired, &observed).expect("plan")
+}
+
+#[test]
+fn socket_change_with_active_service_stops_and_starts_it_around_the_restart() {
+    assert_eq!(
+        actions_of(&traefik_socket_plan(UnitActiveState::Active)),
+        vec![
+            step(WriteQuadlet, "traefik.socket"),
+            step(ReloadSystemd, "traefik.socket"),
+            step(StopUnit, "traefik.service"),
+            step(RestartUnit, "traefik.socket"),
+            step(StartUnit, "traefik.service"),
+        ]
+    );
+}
+
+#[test]
+fn socket_change_with_inactive_service_restarts_only_the_socket() {
+    assert_eq!(
+        actions_of(&traefik_socket_plan(UnitActiveState::Inactive)),
+        vec![
+            step(WriteQuadlet, "traefik.socket"),
+            step(ReloadSystemd, "traefik.socket"),
+            step(RestartUnit, "traefik.socket"),
+        ]
+    );
+}
+
+#[test]
+fn socket_change_with_failed_service_counts_as_not_active() {
+    assert_eq!(
+        actions_of(&traefik_socket_plan(UnitActiveState::Failed)),
+        vec![
+            step(WriteQuadlet, "traefik.socket"),
+            step(ReloadSystemd, "traefik.socket"),
+            step(RestartUnit, "traefik.socket"),
+        ]
+    );
+}
+
+#[test]
+fn drop_in_service_override_names_the_bracketed_service() {
+    let override_dropin = dropin("http.socket.d/20-x.conf", "[Socket]\nService=traefik.service\n");
+    let desired = desired_state(vec![socket("http.socket", LISTEN_NEW), override_dropin.clone()]);
+    let observed = with_unit(
+        observed_state(vec![socket("http.socket", LISTEN_OLD), override_dropin]),
+        "traefik.service",
+        UnitActiveState::Active,
+    );
+    let plan = plan(&desired, &observed).expect("plan");
+    assert_eq!(
+        actions_of(&plan),
+        vec![
+            step(WriteQuadlet, "http.socket"),
+            step(ReloadSystemd, "http.socket"),
+            step(StopUnit, "traefik.service"),
+            step(RestartUnit, "http.socket"),
+            step(StartUnit, "traefik.service"),
+        ]
+    );
+}
+
+#[test]
+fn base_unit_and_drop_in_change_together_restart_the_socket_once() {
+    let desired = desired_state(vec![
+        socket("alpha.socket", LISTEN_NEW),
+        dropin("alpha.socket.d/10-listen.conf", "[Socket]\nBacklog=2\n"),
+    ]);
+    let observed = observed_state(vec![
+        socket("alpha.socket", LISTEN_OLD),
+        dropin("alpha.socket.d/10-listen.conf", "[Socket]\nBacklog=1\n"),
+    ]);
+    let plan = plan(&desired, &observed).expect("plan");
+    assert_eq!(activations_of(&plan, "alpha.socket"), 1, "{:?}", actions_of(&plan));
+}
+
+#[test]
+fn socket_and_drop_in_added_together_start_the_socket_once() {
+    let desired = desired_state(vec![
+        socket("alpha.socket", LISTEN_NEW),
+        dropin("alpha.socket.d/10-listen.conf", "[Socket]\nBacklog=2\n"),
+    ]);
+    let plan = plan(&desired, &observed_state(Vec::new())).expect("plan");
+    assert_eq!(activations_of(&plan, "alpha.socket"), 1, "{:?}", actions_of(&plan));
+}
+
+#[test]
+fn socket_added_while_its_service_is_inactive_starts_only_the_socket() {
+    let desired = desired_state(vec![socket("job.socket", LISTEN_NEW)]);
+    let observed = with_unit(
+        observed_state(Vec::new()),
+        "job.service",
+        UnitActiveState::Inactive,
+    );
+    assert_eq!(
+        actions_of(&plan(&desired, &observed).expect("plan")),
+        vec![
+            step(WriteQuadlet, "job.socket"),
+            step(ReloadSystemd, "job.socket"),
+            step(StartUnit, "job.socket"),
+        ]
+    );
+}
+
+const APP_V1: &str = "[Container]\nImage=app:1\n";
+const APP_V2: &str = "[Container]\nImage=app:2\n";
+
+#[test]
+fn socket_added_to_a_running_service_stops_and_starts_it_once() {
+    let desired = desired_state(vec![
+        socket("app.socket", LISTEN_NEW),
+        container("app.container", APP_V1),
+    ]);
+    let observed = with_unit(
+        observed_state(vec![container("app.container", APP_V1)]),
+        "app.service",
+        UnitActiveState::Active,
+    );
+    assert_eq!(
+        actions_of(&plan(&desired, &observed).expect("plan")),
+        vec![
+            step(WriteQuadlet, "app.socket"),
+            step(ReloadSystemd, "app.socket"),
+            step(StopUnit, "app.service"),
+            step(StartUnit, "app.socket"),
+            step(StartUnit, "app.service"),
+        ]
+    );
+}
+
+#[test]
+fn socket_created_alongside_its_container_starts_the_service_once_after_the_socket() {
+    let desired = desired_state(vec![
+        socket("app.socket", LISTEN_NEW),
+        container("app.container", APP_V1),
+    ]);
+    assert_eq!(
+        actions_of(&plan(&desired, &observed_state(Vec::new())).expect("plan")),
+        vec![
+            step(WriteQuadlet, "app.container"),
+            step(ReloadSystemd, "app.container"),
+            step(WriteQuadlet, "app.socket"),
+            step(ReloadSystemd, "app.socket"),
+            step(StartUnit, "app.socket"),
+            step(StartUnit, "app.service"),
+        ]
+    );
+}
+
+#[test]
+fn two_sockets_activating_one_running_service_bracket_it_once() {
+    let service = "Service=traefik.service\n";
+    let desired = desired_state(vec![
+        socket("http.socket", &format!("{LISTEN_NEW}{service}")),
+        socket("https.socket", &format!("[Socket]\nListenStream=443\n{service}")),
+    ]);
+    let observed = with_unit(
+        observed_state(vec![
+            socket("http.socket", &format!("{LISTEN_OLD}{service}")),
+            socket("https.socket", &format!("[Socket]\nListenStream=8443\n{service}")),
+        ]),
+        "traefik.service",
+        UnitActiveState::Active,
+    );
+    assert_eq!(
+        actions_of(&plan(&desired, &observed).expect("plan")),
+        vec![
+            step(WriteQuadlet, "http.socket"),
+            step(ReloadSystemd, "http.socket"),
+            step(StopUnit, "traefik.service"),
+            step(RestartUnit, "http.socket"),
+            step(WriteQuadlet, "https.socket"),
+            step(ReloadSystemd, "https.socket"),
+            step(RestartUnit, "https.socket"),
+            step(StartUnit, "traefik.service"),
+        ]
+    );
+}
+
+fn app_socket_and_container_change(
+    socket_observed: bool,
+    state: UnitActiveState,
+) -> Vec<(PlanActionType, String)> {
+    let desired = desired_state(vec![
+        socket("app.socket", LISTEN_NEW),
+        container("app.container", APP_V2),
+    ]);
+    let mut host = vec![container("app.container", APP_V1)];
+    if socket_observed {
+        host.push(socket("app.socket", LISTEN_OLD));
+    }
+    let observed = with_unit(observed_state(host), "app.service", state);
+    actions_of(&plan(&desired, &observed).expect("plan"))
+}
+
+#[test]
+fn container_and_socket_change_while_the_service_runs() {
+    assert_eq!(
+        app_socket_and_container_change(true, UnitActiveState::Active),
+        vec![
+            step(WriteQuadlet, "app.container"),
+            step(ReloadSystemd, "app.container"),
+            step(WriteQuadlet, "app.socket"),
+            step(ReloadSystemd, "app.socket"),
+            step(StopUnit, "app.service"),
+            step(RestartUnit, "app.socket"),
+            step(RestartUnit, "app.service"),
+        ]
+    );
+}
+
+#[test]
+fn socket_added_while_its_changed_container_runs() {
+    assert_eq!(
+        app_socket_and_container_change(false, UnitActiveState::Active),
+        vec![
+            step(WriteQuadlet, "app.container"),
+            step(ReloadSystemd, "app.container"),
+            step(WriteQuadlet, "app.socket"),
+            step(ReloadSystemd, "app.socket"),
+            step(StopUnit, "app.service"),
+            step(StartUnit, "app.socket"),
+            step(RestartUnit, "app.service"),
+        ]
+    );
+}
+
+#[test]
+fn container_and_socket_change_while_the_service_is_inactive() {
+    assert_eq!(
+        app_socket_and_container_change(true, UnitActiveState::Inactive),
+        vec![
+            step(WriteQuadlet, "app.container"),
+            step(ReloadSystemd, "app.container"),
+            step(WriteQuadlet, "app.socket"),
+            step(ReloadSystemd, "app.socket"),
+            step(RestartUnit, "app.socket"),
+            step(RestartUnit, "app.service"),
+        ]
+    );
+}
+
+#[test]
+fn socket_change_while_its_containers_service_is_inactive_starts_no_service() {
+    let desired = desired_state(vec![
+        socket("app.socket", LISTEN_NEW),
+        container("app.container", APP_V1),
+    ]);
+    let observed = with_unit(
+        observed_state(vec![
+            socket("app.socket", LISTEN_OLD),
+            container("app.container", APP_V1),
+        ]),
+        "app.service",
+        UnitActiveState::Inactive,
+    );
+    assert_eq!(
+        actions_of(&plan(&desired, &observed).expect("plan")),
+        vec![
+            step(WriteQuadlet, "app.socket"),
+            step(ReloadSystemd, "app.socket"),
+            step(RestartUnit, "app.socket"),
+        ]
+    );
+}
+
+#[test]
+fn drop_in_change_while_the_service_runs_brackets_the_socket_restart() {
+    let desired = desired_state(vec![
+        socket("alpha.socket", LISTEN_OLD),
+        dropin("alpha.socket.d/10-listen.conf", "[Socket]\nBacklog=2\n"),
+    ]);
+    let observed = with_unit(
+        observed_state(vec![
+            socket("alpha.socket", LISTEN_OLD),
+            dropin("alpha.socket.d/10-listen.conf", "[Socket]\nBacklog=1\n"),
+        ]),
+        "alpha.service",
+        UnitActiveState::Active,
+    );
+    assert_eq!(
+        actions_of(&plan(&desired, &observed).expect("plan")),
+        vec![
+            step(WriteQuadlet, "alpha.socket.d/10-listen.conf"),
+            step(ReloadSystemd, "alpha.socket.d/10-listen.conf"),
+            step(StopUnit, "alpha.service"),
+            step(RestartUnit, "alpha.socket"),
+            step(StartUnit, "alpha.service"),
+        ]
+    );
+}
+
+#[test]
+fn template_socket_change_with_active_template_service_gets_no_bracket() {
+    let desired = desired_state(vec![
+        socket("app@.socket", LISTEN_NEW),
+        container("app@.container", APP_V2),
+    ]);
+    let observed = with_unit(
+        observed_state(vec![
+            socket("app@.socket", LISTEN_OLD),
+            container("app@.container", APP_V1),
+        ]),
+        "app@.service",
+        UnitActiveState::Active,
+    );
+    let plan = plan(&desired, &observed).expect("plan");
+    assert!(activation_targets(&plan).is_empty(), "{:?}", actions_of(&plan));
+}
+
+fn echo_socket_plan(socket_contents: [&str; 2], dropin_contents: Option<&str>) -> Vec<(PlanActionType, String)> {
+    let mut desired = vec![socket("echo.socket", socket_contents[1])];
+    let mut host = vec![socket("echo.socket", socket_contents[0])];
+    if let Some(contents) = dropin_contents {
+        desired.push(dropin("echo.socket.d/10-accept.conf", contents));
+        host.push(dropin("echo.socket.d/10-accept.conf", contents));
+    }
+    let observed = with_unit(observed_state(host), "echo.service", UnitActiveState::Active);
+    actions_of(&plan(&desired_state(desired), &observed).expect("plan"))
+}
+
+#[test]
+fn accepting_socket_change_leaves_an_unrelated_same_stem_service_alone() {
+    assert_eq!(
+        echo_socket_plan(
+            [
+                "[Socket]\nListenStream=7\nAccept=yes\n",
+                "[Socket]\nListenStream=127.0.0.1:7\nAccept=yes\n",
+            ],
+            None,
+        ),
+        vec![
+            step(WriteQuadlet, "echo.socket"),
+            step(ReloadSystemd, "echo.socket"),
+            step(RestartUnit, "echo.socket"),
+        ]
+    );
+}
+
+#[test]
+fn accept_set_in_a_drop_in_also_skips_the_service_bracket() {
+    assert_eq!(
+        echo_socket_plan(
+            ["[Socket]\nListenStream=7\n", "[Socket]\nListenStream=127.0.0.1:7\n"],
+            Some("[Socket]\nAccept=true\n"),
+        ),
+        vec![
+            step(WriteQuadlet, "echo.socket"),
+            step(ReloadSystemd, "echo.socket"),
+            step(RestartUnit, "echo.socket"),
+        ]
+    );
+}
+
+#[test]
+fn accept_reset_in_a_drop_in_restores_the_service_bracket() {
+    assert_eq!(
+        echo_socket_plan(
+            [
+                "[Socket]\nListenStream=7\nAccept=yes\n",
+                "[Socket]\nListenStream=127.0.0.1:7\nAccept=yes\n",
+            ],
+            Some("[Socket]\nAccept=\n"),
+        ),
+        vec![
+            step(WriteQuadlet, "echo.socket"),
+            step(ReloadSystemd, "echo.socket"),
+            step(StopUnit, "echo.service"),
+            step(RestartUnit, "echo.socket"),
+            step(StartUnit, "echo.service"),
+        ]
+    );
+}
+
+#[test]
+fn template_socket_drop_in_change_never_brackets_a_shared_service() {
+    let shared = container("shared.container", APP_V1);
+    let template = socket("app@.socket", "[Socket]\nListenStream=9\nService=shared.service\n");
+    let desired = desired_state(vec![
+        template.clone(),
+        dropin("app@.socket.d/10.conf", "[Socket]\nBacklog=2\n"),
+        shared.clone(),
+    ]);
+    let observed = with_unit(
+        observed_state(vec![
+            template,
+            dropin("app@.socket.d/10.conf", "[Socket]\nBacklog=1\n"),
+            shared,
+        ]),
+        "shared.service",
+        UnitActiveState::Active,
+    );
+    let plan = plan(&desired, &observed).expect("plan");
+    assert!(activation_targets(&plan).is_empty(), "{:?}", actions_of(&plan));
+}
+
+#[test]
+fn whitespace_around_the_service_assignment_names_the_bracketed_service() {
+    let desired = desired_state(vec![socket(
+        "http.socket",
+        "[Socket]\nListenStream=127.0.0.1:80\nService = traefik.service\n",
+    )]);
+    let observed = with_unit(
+        with_unit(
+            observed_state(vec![socket(
+                "http.socket",
+                "[Socket]\nListenStream=80\nService = traefik.service\n",
+            )]),
+            "traefik.service",
+            UnitActiveState::Active,
+        ),
+        "http.service",
+        UnitActiveState::Active,
+    );
+    assert_eq!(
+        actions_of(&plan(&desired, &observed).expect("plan")),
+        vec![
+            step(WriteQuadlet, "http.socket"),
+            step(ReloadSystemd, "http.socket"),
+            step(StopUnit, "traefik.service"),
+            step(RestartUnit, "http.socket"),
+            step(StartUnit, "traefik.service"),
+        ]
+    );
+}
+
+#[test]
+fn whitespace_around_the_accept_assignment_still_skips_the_bracket() {
+    assert_eq!(
+        echo_socket_plan(
+            ["[Socket]\nListenStream=7\n", "[Socket]\nListenStream=127.0.0.1:7\n"],
+            Some("[Socket]\nAccept = yes\n"),
+        ),
+        vec![
+            step(WriteQuadlet, "echo.socket"),
+            step(ReloadSystemd, "echo.socket"),
+            step(RestartUnit, "echo.socket"),
+        ]
+    );
+}

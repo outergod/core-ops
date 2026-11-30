@@ -1,0 +1,133 @@
+scenario_id: accepted-socket-accept-leaves-service
+title: Changing an Accept=yes socket leaves a running same-stem service untouched
+description: A plain container service echo.service runs next to echo.socket with Accept=yes. Changing the socket's listen address, and later moving Accept=yes into a drop-in, must restart only the socket and never stop or restart echo.service.
+scenario_classes:
+  - regression_detection
+source: accepted
+behavioral_claim: An accepting socket activates no shared service, so when it changes core-ops restarts only the socket. A running service with the socket's stem keeps its invocation, whether Accept=yes is set in the base unit or in a drop-in.
+rationale: Regression guard for the PR #53 review finding on socket-restart-sequence. The first version resolved every socket to <stem>.service, so a changed Accept=yes echo.socket stopped and started an unrelated active echo.service.
+environment:
+  profile: single-blessed-vm
+fixtures:
+  repo_fixture: tests/fixtures/verification/repos/accept-socket-history
+  revision_under_test: accept-v3
+  repository_evolution:
+    history_fixture: tests/fixtures/verification/repos/accept-socket-history
+    revisions:
+      - accept-v1
+      - accept-v2
+      - accept-v3
+    states:
+      - valid
+      - valid
+      - valid
+    transition_expectations:
+      - initial apply converges with echo.service and the accepting echo.socket active
+      - the listen address change restarts echo.socket only and keeps echo.service's invocation
+      - moving Accept=yes into a drop-in restarts echo.socket only and keeps echo.service's invocation
+steps:
+  - step_id: boot
+    step_type: boot
+    target: guest
+  - step_id: init-accept-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: accept-v1
+  - step_id: apply-accept-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: record-service-invocation
+    step_type: guest_command
+    target: guest
+    command: "sudo sh -lc 'systemctl is-active echo.service echo.socket && systemctl show -p InvocationID --value echo.service > /var/tmp/echo-invocation && test -s /var/tmp/echo-invocation'"
+  - step_id: init-accept-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: accept-v2
+      force: true
+  - step_id: apply-accept-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: service-kept-after-accept-v2
+    step_type: guest_command
+    target: guest
+    command: "sudo sh -lc 'systemctl is-active echo.service && test \"$(systemctl show -p InvocationID --value echo.service)\" = \"$(cat /var/tmp/echo-invocation)\" && ss -ltn | grep -qF 127.0.0.1:18091 && ! ss -ltn | grep -qE \":18090[[:space:]]\"'"
+  - step_id: init-accept-v3
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: accept-v3
+      force: true
+  - step_id: apply-accept-v3
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: service-kept-after-accept-v3
+    step_type: guest_command
+    target: guest
+    command: "sudo sh -lc 'systemctl is-active echo.service && test \"$(systemctl show -p InvocationID --value echo.service)\" = \"$(cat /var/tmp/echo-invocation)\" && ss -ltn | grep -qF 127.0.0.1:18092'"
+assertions:
+  - assertion_id: init-accept-v1-succeeded
+    assertion_type: step_exit_code_is
+    target: init-accept-v1
+    expected_state: "0"
+    failure_message: Init of accept-v1 did not exit successfully.
+  - assertion_id: apply-accept-v1-converged
+    assertion_type: step_stdout_contains
+    target: apply-accept-v1
+    expected_state: "Outcome: converged"
+    failure_message: Initial apply did not report converged outcome.
+  - assertion_id: service-invocation-recorded
+    assertion_type: step_exit_code_is
+    target: record-service-invocation
+    expected_state: "0"
+    failure_message: echo.service and echo.socket were not both active after the initial apply, or echo.service's invocation could not be recorded (scenario precondition).
+  - assertion_id: init-accept-v2-succeeded
+    assertion_type: step_exit_code_is
+    target: init-accept-v2
+    expected_state: "0"
+    failure_message: Init of accept-v2 did not exit successfully.
+  - assertion_id: apply-accept-v2-converged
+    assertion_type: step_stdout_contains
+    target: apply-accept-v2
+    expected_state: "Outcome: converged"
+    failure_message: Apply of the Accept=yes listen change did not report converged outcome.
+  - assertion_id: service-kept-after-accept-v2
+    assertion_type: step_exit_code_is
+    target: service-kept-after-accept-v2
+    expected_state: "0"
+    failure_message: echo.service was stopped or restarted by the Accept=yes socket change (its invocation changed), or echo.socket does not listen on 127.0.0.1:18091 only.
+  - assertion_id: init-accept-v3-succeeded
+    assertion_type: step_exit_code_is
+    target: init-accept-v3
+    expected_state: "0"
+    failure_message: Init of accept-v3 did not exit successfully.
+  - assertion_id: apply-accept-v3-converged
+    assertion_type: step_stdout_contains
+    target: apply-accept-v3
+    expected_state: "Outcome: converged"
+    failure_message: Apply with Accept=yes set in a drop-in did not report converged outcome.
+  - assertion_id: service-kept-after-accept-v3
+    assertion_type: step_exit_code_is
+    target: service-kept-after-accept-v3
+    expected_state: "0"
+    failure_message: echo.service was stopped or restarted when Accept=yes moved into a drop-in (its invocation changed), or echo.socket does not listen on 127.0.0.1:18092.

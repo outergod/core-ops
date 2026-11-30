@@ -86,14 +86,34 @@ pub(crate) fn socket_trigger_map(workloads: &[Workload]) -> BTreeMap<String, Vec
 /// `<socket-unit-name>.d/`, sorted lex by file name. Last non-empty
 /// assignment wins; an empty assignment (`Service=`) resets to the default
 /// `<stem>.service`.
-fn effective_socket_target_service(socket: &Workload, all: &[Workload]) -> String {
+pub(crate) fn effective_socket_target_service(socket: &Workload, all: &[Workload]) -> String {
     let stem = Path::new(&socket.systemd_unit_name)
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or(&socket.systemd_unit_name);
-    let default_target = format!("{stem}.service");
-    let mut current = default_target.clone();
+    match last_socket_assignment(socket, all, "Service") {
+        Some(value) if !value.is_empty() => value.to_string(),
+        _ => format!("{stem}.service"),
+    }
+}
 
+/// Whether a socket's effective `Accept=` is true, resolved like `Service=`
+/// (an empty assignment resets to the default `no`). An accepting socket
+/// starts one service instance per connection and activates no shared
+/// service (quadlet-artifacts/Accepting sockets activate no shared service).
+pub(crate) fn socket_accepts_connections(socket: &Workload, all: &[Workload]) -> bool {
+    last_socket_assignment(socket, all, "Accept").is_some_and(|value| {
+        matches!(
+            value.to_ascii_lowercase().as_str(),
+            "1" | "yes" | "y" | "true" | "t" | "on"
+        )
+    })
+}
+
+/// The last assignment of `key` (trimmed, possibly empty, whitespace around
+/// `=` allowed) across the base socket contents and its `SocketDropIn` workloads under
+/// `<socket-unit-name>.d/` in file-name order, skipping comment lines.
+fn last_socket_assignment<'a>(socket: &'a Workload, all: &'a [Workload], key: &str) -> Option<&'a str> {
     let dropin_prefix = format!("{}.d/", socket.systemd_unit_name);
     let mut dropins: Vec<&Workload> = all
         .iter()
@@ -104,25 +124,23 @@ fn effective_socket_target_service(socket: &Workload, all: &[Workload]) -> Strin
         .collect();
     dropins.sort_by(|a, b| a.systemd_unit_name.cmp(&b.systemd_unit_name));
 
-    let sources = std::iter::once(socket.quadlet_contents.as_str())
-        .chain(dropins.iter().map(|w| w.quadlet_contents.as_str()));
-
-    for src in sources {
+    let lower = key.to_ascii_lowercase();
+    let mut current = None;
+    for src in std::iter::once(socket.quadlet_contents.as_str())
+        .chain(dropins.iter().map(|w| w.quadlet_contents.as_str()))
+    {
         for raw_line in src.lines() {
             let line = raw_line.trim_start();
             if line.starts_with('#') || line.starts_with(';') {
                 continue;
             }
-            if let Some(value) = line
-                .strip_prefix("Service=")
-                .or_else(|| line.strip_prefix("service="))
-            {
-                let trimmed = value.trim();
-                current = if trimmed.is_empty() {
-                    default_target.clone()
-                } else {
-                    trimmed.to_string()
-                };
+            // systemd allows whitespace around `=` (`Service = x.service`).
+            let Some((name, value)) = line.split_once('=') else {
+                continue;
+            };
+            let name = name.trim_end();
+            if name == key || name == lower {
+                current = Some(value.trim());
             }
         }
     }

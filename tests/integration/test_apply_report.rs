@@ -235,6 +235,7 @@ fn apply_report_surfaces_verification_failures_for_unchanged_objects() {
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
             template_instances: Vec::new(),
+            activated_service: None,
             object_id: "frontend.container".to_string(),
             classification: DeterministicActionClass::NoOp,
             reason: "no change".to_string(),
@@ -312,6 +313,7 @@ fn stateless_run_display_state_omits_first_run_and_recovery_suffixes() {
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
             template_instances: Vec::new(),
+            activated_service: None,
             object_id: "frontend.container".to_string(),
             classification: DeterministicActionClass::Update,
             reason: "actual state diverged from desired snapshot".to_string(),
@@ -442,6 +444,7 @@ fn apply_report_renders_recovery_actions_as_recovered() {
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
             template_instances: Vec::new(),
+            activated_service: None,
             object_id: "frontend.container".to_string(),
             classification: DeterministicActionClass::Recover,
             reason: "runtime reconciliation required: unit not active: failed".to_string(),
@@ -506,6 +509,7 @@ fn apply_report_hides_unchanged_prerequisites_for_recovery_actions_by_default() 
         actions: vec![
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "config:/etc/caddy/Caddyfile".to_string(),
                 classification: DeterministicActionClass::NoOp,
                 reason: "no change".to_string(),
@@ -514,6 +518,7 @@ fn apply_report_hides_unchanged_prerequisites_for_recovery_actions_by_default() 
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "frontend.network".to_string(),
                 classification: DeterministicActionClass::NoOp,
                 reason: "no change".to_string(),
@@ -522,6 +527,7 @@ fn apply_report_hides_unchanged_prerequisites_for_recovery_actions_by_default() 
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "frontend-data.volume".to_string(),
                 classification: DeterministicActionClass::NoOp,
                 reason: "no change".to_string(),
@@ -530,6 +536,7 @@ fn apply_report_hides_unchanged_prerequisites_for_recovery_actions_by_default() 
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "frontend.container".to_string(),
                 classification: DeterministicActionClass::Recover,
                 reason: "runtime reconciliation required: unit not active: Failed".to_string(),
@@ -630,6 +637,7 @@ fn apply_header_renders_requested_ref_secondarily_when_meaningful() {
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
             template_instances: Vec::new(),
+            activated_service: None,
             object_id: "frontend.container".to_string(),
             classification: DeterministicActionClass::NoOp,
             reason: "no change".to_string(),
@@ -679,6 +687,7 @@ fn apply_streaming_failure_omits_bare_systemd_error_stub() {
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
             template_instances: Vec::new(),
+            activated_service: None,
             object_id: "frontend.container".to_string(),
             classification: DeterministicActionClass::Update,
             reason: "actual state diverged".to_string(),
@@ -725,6 +734,7 @@ fn apply_interactive_started_event_uses_spinner_line_without_dependency_block() 
         actions: vec![
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "frontend.container".to_string(),
                 classification: DeterministicActionClass::Update,
                 reason: "actual state diverged".to_string(),
@@ -733,6 +743,7 @@ fn apply_interactive_started_event_uses_spinner_line_without_dependency_block() 
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "network/frontend.network".to_string(),
                 classification: DeterministicActionClass::NoOp,
                 reason: "matches desired state".to_string(),
@@ -795,6 +806,7 @@ fn apply_interactive_finish_event_starts_on_a_new_line_before_summary() {
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
             template_instances: Vec::new(),
+            activated_service: None,
             object_id: "alpha.container".to_string(),
             classification: DeterministicActionClass::Create,
             reason: "missing from actual state".to_string(),
@@ -842,6 +854,7 @@ fn result_view_preserves_plan_and_apply_continuity() {
         actions: vec![
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "config:/etc/demo.conf".to_string(),
                 classification: DeterministicActionClass::Update,
                 reason: "actual state diverged from desired snapshot".to_string(),
@@ -855,6 +868,7 @@ fn result_view_preserves_plan_and_apply_continuity() {
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "frontend.container".to_string(),
                 classification: DeterministicActionClass::Recover,
                 reason: "runtime reconciliation required: unit not active: Failed".to_string(),
@@ -939,6 +953,7 @@ fn structured_apply_events_can_be_replayed_into_humane_output() {
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
             template_instances: Vec::new(),
+            activated_service: None,
             object_id: "frontend.container".to_string(),
             classification: DeterministicActionClass::Update,
             reason: "actual state diverged from desired snapshot".to_string(),
@@ -986,6 +1001,7 @@ fn apply_report_marks_recover_as_failed_when_convergence_failed_actions_use_runt
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
             template_instances: Vec::new(),
+            activated_service: None,
             object_id: "frontend.container".to_string(),
             classification: DeterministicActionClass::Recover,
             reason: "runtime reconciliation required: unit not active: Failed".to_string(),
@@ -1049,6 +1065,7 @@ fn apply_summary_pluralizes_create_counts_consistently() {
         actions: vec![
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "alpha.container".to_string(),
                 classification: DeterministicActionClass::Create,
                 reason: "missing from actual state".to_string(),
@@ -1057,6 +1074,7 @@ fn apply_summary_pluralizes_create_counts_consistently() {
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "beta.container".to_string(),
                 classification: DeterministicActionClass::Create,
                 reason: "missing from actual state".to_string(),
@@ -1116,6 +1134,7 @@ fn apply_output_humane_and_json_preserve_same_semantics() {
         actions: vec![
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "alpha.container".to_string(),
                 classification: DeterministicActionClass::Create,
                 reason: "missing from actual state".to_string(),
@@ -1124,6 +1143,7 @@ fn apply_output_humane_and_json_preserve_same_semantics() {
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "beta.container".to_string(),
                 classification: DeterministicActionClass::NoOp,
                 reason: "no change".to_string(),
@@ -1306,6 +1326,7 @@ fn template_entry_plan(classification: DeterministicActionClass) -> Deterministi
             dependency_context: Vec::new(),
             semantic_diff: Default::default(),
             template_instances: Vec::new(),
+            activated_service: None,
         }],
         drift_records: Vec::new(),
         graph: SemanticDependencyGraph {

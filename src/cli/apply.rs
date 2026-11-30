@@ -9,7 +9,9 @@ use crate::cli::report::{
 };
 use crate::core::errors::CoreError;
 use crate::core::evaluate::build_desired_snapshot_from_state;
-use crate::core::planner::{annotate_template_instances, template_instance_dispositions};
+use crate::core::planner::{
+    annotate_activated_services, annotate_template_instances, template_instance_dispositions,
+};
 use crate::core::reconcile::{
     normalize_verification_results_for_desired, reconcile_apply, reconcile_apply_with_retry,
     reconcile_deterministic_plan_with_runtime, reconcile_plan, reconcile_rollback,
@@ -259,6 +261,7 @@ pub fn apply_with_report(
     };
     let result = reconcile_apply_with_retry(&deps, DEFAULT_RETRY_BUDGET)?;
     note_template_instances(&mut deterministic, &result.template_instances);
+    annotate_activated_services(&mut deterministic, &result.plan);
     if result
         .desired
         .mount_declarations
@@ -461,6 +464,7 @@ where
     };
     let result = reconcile_apply_with_retry(&deps, DEFAULT_RETRY_BUDGET)?;
     note_template_instances(&mut deterministic, &result.template_instances);
+    annotate_activated_services(&mut deterministic, &result.plan);
     if result
         .desired
         .mount_declarations
@@ -677,6 +681,7 @@ where
     };
     let result = reconcile_apply_with_retry(&deps, DEFAULT_RETRY_BUDGET)?;
     note_template_instances(&mut deterministic, &result.template_instances);
+    annotate_activated_services(&mut deterministic, &result.plan);
     if result
         .desired
         .mount_declarations

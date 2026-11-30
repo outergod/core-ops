@@ -5,7 +5,7 @@ use crate::core::types::{
     DesiredState, MountDeclaration, PlanAction, PlanActionType, QuadletType, ReconciliationPlan,
     Workload,
 };
-use crate::core::planner::TEMPLATE_INSTANCE_PRECONDITION;
+use crate::core::planner::{SOCKET_SERVICE_PRECONDITION, TEMPLATE_INSTANCE_PRECONDITION};
 use crate::core::unit::{is_template_unit_file, systemd_unit_for_quadlet_file};
 use crate::io::systemd::systemd_unit_dir;
 
@@ -346,9 +346,20 @@ fn remaining_step_counts(plan: &ReconciliationPlan) -> std::collections::BTreeMa
 
 /// The plan entry an action reports to: a template instance action reports
 /// to its template (operator-output/Apply attributes instance actions to the
-/// template), every other action to its own target.
+/// template), a socket service stop or start to the first socket entry that
+/// carries it (operator-output/Apply attributes activated service steps to
+/// the socket), every other action to its own target.
 fn event_target(action: &PlanAction) -> &str {
-    template_of_instance_action(action).unwrap_or(&action.target)
+    template_of_instance_action(action)
+        .or_else(|| socket_entry_of_service_action(action))
+        .unwrap_or(&action.target)
+}
+
+fn socket_entry_of_service_action(action: &PlanAction) -> Option<&str> {
+    action
+        .preconditions
+        .iter()
+        .find_map(|condition| condition.strip_prefix(SOCKET_SERVICE_PRECONDITION))
 }
 
 fn template_of_instance_action(action: &PlanAction) -> Option<&str> {
@@ -359,9 +370,12 @@ fn template_of_instance_action(action: &PlanAction) -> Option<&str> {
 }
 
 fn failure_message(action: &PlanAction, err: &ApplyError) -> String {
-    match template_of_instance_action(action) {
-        Some(_) => format!("{err} (instance {})", action.target),
-        None => err.to_string(),
+    if template_of_instance_action(action).is_some() {
+        format!("{err} (instance {})", action.target)
+    } else if socket_entry_of_service_action(action).is_some() {
+        format!("{err} (service {})", action.target)
+    } else {
+        err.to_string()
     }
 }
 

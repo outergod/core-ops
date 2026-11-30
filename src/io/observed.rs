@@ -8,6 +8,7 @@ use crate::core::types::{
     ObservedState, ObservedUnit, QuadletType, RestartPolicy, RuntimeVerificationSignal,
     UnitActiveState, Workload,
 };
+use crate::core::verify::{effective_socket_target_service, socket_accepts_connections};
 use crate::io::repo::NATIVE_UNIT_MANAGED_MARKER;
 use crate::core::unit::{
     is_template_unit_file, systemd_unit_for_quadlet_file, template_instance_pattern,
@@ -84,7 +85,7 @@ pub fn read_observed_state(
         workloads.extend(read_config_files(&desired.managed_config_roots)?);
     }
     let systemd = systemctl_available();
-    let units = read_systemd_units(&workloads, systemd)?;
+    let units = read_systemd_units(&workloads, desired, systemd)?;
     let template_instances = if systemd {
         read_template_instances(&workloads)
     } else {
@@ -421,6 +422,7 @@ fn desired_socket_dropins(desired: &DesiredState) -> HashSet<String> {
 
 fn read_systemd_units(
     workloads: &[Workload],
+    desired: Option<&DesiredState>,
     systemd: bool,
 ) -> Result<Vec<ObservedUnit>, ObservedError> {
     if !systemd {
@@ -428,6 +430,7 @@ fn read_systemd_units(
         return Ok(Vec::new());
     }
 
+    let mut queried = HashSet::new();
     let mut units = Vec::new();
     for workload in workloads {
         if matches!(
@@ -442,12 +445,40 @@ fn read_systemd_units(
             continue;
         }
         let unit_name = systemd_unit_for_quadlet_file(&workload.systemd_unit_name);
+        queried.insert(unit_name.clone());
         if let Some(unit) = query_unit_state(&unit_name)? {
             units.push(unit);
         }
     }
 
+    // The service each desired socket activates, even when no managed
+    // artifact owns it (quadlet-artifacts/Socket service runtime state is
+    // observed). It only feeds the planner's restart sequence.
+    for service in desired.map(desired_socket_services).unwrap_or_default() {
+        if is_template_unit_file(&service) || !queried.insert(service.clone()) {
+            continue;
+        }
+        if let Some(unit) = query_unit_state(&service)? {
+            units.push(unit);
+        }
+    }
+
     Ok(units)
+}
+
+/// Resolved `Service=` targets of the desired non-template sockets, except
+/// accepting sockets, which activate no shared service.
+fn desired_socket_services(desired: &DesiredState) -> std::collections::BTreeSet<String> {
+    desired
+        .workloads
+        .iter()
+        .filter(|workload| {
+            workload.quadlet_type == QuadletType::Socket
+                && !is_template_unit_file(&workload.systemd_unit_name)
+                && !socket_accepts_connections(workload, &desired.workloads)
+        })
+        .map(|socket| effective_socket_target_service(socket, &desired.workloads))
+        .collect()
 }
 
 /// Lists the running instances of every observed template except volume

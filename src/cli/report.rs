@@ -2280,6 +2280,7 @@ pub fn build_plan_output(plan: &DeterministicReconciliationPlan) -> PlanOutputVi
                 unchanged: Some(unchanged),
                 notes: None,
                 instances: action.template_instances.clone(),
+                activated_service: action.activated_service.clone(),
             }
         })
         .collect::<Vec<_>>();
@@ -2791,6 +2792,13 @@ fn render_entry(
         label_column,
     ));
     let mut has_details = false;
+    if let Some(service) = &entry.activated_service {
+        output.push_str(&format!(
+            "    service {} will be stopped for the socket change and started again\n",
+            service.unit
+        ));
+        has_details = true;
+    }
     for instance in &entry.instances {
         output.push_str(&format!("    {}\n", instance_line(instance)));
         has_details = true;

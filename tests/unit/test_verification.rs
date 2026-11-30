@@ -385,6 +385,7 @@ fn apply_output_events_follow_phase_and_plan_order() {
         actions: vec![
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "alpha.service".to_string(),
                 classification: DeterministicActionClass::Update,
                 reason: "drift".to_string(),
@@ -398,6 +399,7 @@ fn apply_output_events_follow_phase_and_plan_order() {
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "beta.service".to_string(),
                 classification: DeterministicActionClass::Restart,
                 reason: "dependency changed".to_string(),
@@ -406,6 +408,7 @@ fn apply_output_events_follow_phase_and_plan_order() {
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "gamma.service".to_string(),
                 classification: DeterministicActionClass::NoOp,
                 reason: "no change".to_string(),
@@ -493,6 +496,7 @@ fn apply_output_uses_recovered_terminal_vocabulary_for_recovery_actions() {
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
             template_instances: Vec::new(),
+            activated_service: None,
             object_id: "alpha.service".to_string(),
             classification: DeterministicActionClass::Recover,
             reason: "runtime reconciliation required: unit not active: failed".to_string(),

@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on Keep a Changelog, and this project uses semantic
 versioning for public release policy decisions.
 
+## [3.2.0] - 2026-11-29
+
+### Changed
+
+- Adding or changing a `.socket` whose service is running no longer fails apply: core-ops stops the service, (re)starts the socket and starts the service again, shown as `activated_service` in plan.
+
 ## [3.1.0] - 2026-11-29
 
 ### Changed

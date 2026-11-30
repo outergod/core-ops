@@ -1063,6 +1063,7 @@ fn config_file_change_report_shows_restarted_when_restart_executed() {
         scope_id: "host:test".to_string(),
         actions: vec![DeterministicPlannedAction {
             template_instances: Vec::new(),
+            activated_service: None,
             object_id: "app.container".to_string(),
             classification: DeterministicActionClass::Restart,
             reason: "config file changed".to_string(),
@@ -1126,6 +1127,7 @@ fn config_file_change_report_shows_failed_when_restart_fails() {
         scope_id: "host:test".to_string(),
         actions: vec![DeterministicPlannedAction {
             template_instances: Vec::new(),
+            activated_service: None,
             object_id: "app.container".to_string(),
             classification: DeterministicActionClass::Restart,
             reason: "config file changed".to_string(),
@@ -1659,4 +1661,252 @@ fn plan_omits_instances_without_running_instances() {
     assert_eq!(entry["action"], "update");
     assert!(entry.get("instances").is_none(), "{entry}");
     assert!(!strip_ansi(&output.summary).contains("instance "));
+}
+
+#[test]
+fn socket_and_consumed_config_change_while_the_service_runs_restart_it_once() {
+    use core_ops::core::types::PlanActionType;
+    let config_path = "/etc/runner/env";
+    let socket = |listen: &str| Workload {
+        name: "app".to_string(),
+        quadlet_type: QuadletType::Socket,
+        quadlet_contents: format!("[Socket]\nListenStream={listen}\n"),
+        systemd_unit_name: "app.socket".to_string(),
+        enabled_state: EnabledState::Enabled,
+        restart_policy: RestartPolicy::Always,
+    };
+    let desired = config_desired_state(
+        vec![
+            config_file_workload(config_path, "KEY=new_value"),
+            container_workload_with_env_file("app", config_path),
+            socket("127.0.0.1:8080"),
+        ],
+        vec![config_path.to_string()],
+    );
+    let observed = config_observed_state_with_units(
+        vec![
+            config_file_workload(config_path, "KEY=old_value"),
+            container_workload_with_env_file("app", config_path),
+            socket("8080"),
+        ],
+        vec![active_unit("app.service")],
+    );
+
+    let plan = core_ops::core::planner::plan(&desired, &observed).expect("plan");
+    let app_service: Vec<_> = plan
+        .actions
+        .iter()
+        .filter(|a| a.target == "app.service" || a.target == "app.container")
+        .map(|a| a.action_type.clone())
+        .collect();
+    assert_eq!(
+        app_service,
+        vec![PlanActionType::StopUnit, PlanActionType::StartUnit],
+        "{:?}",
+        plan.actions
+    );
+    let stop = plan
+        .actions
+        .iter()
+        .position(|a| a.action_type == PlanActionType::StopUnit)
+        .expect("stop");
+    let socket_restart = plan
+        .actions
+        .iter()
+        .position(|a| a.action_type == PlanActionType::RestartUnit && a.target == "app.socket")
+        .expect("socket restart");
+    let start = plan
+        .actions
+        .iter()
+        .position(|a| a.action_type == PlanActionType::StartUnit && a.target == "app.service")
+        .expect("start");
+    assert!(stop < socket_restart && socket_restart < start);
+}
+
+// ── Activated service in plan output (operator-output/Plan entry activated service) ──
+
+fn unit_file(file_name: &str, quadlet_type: QuadletType, contents: &str) -> Workload {
+    Workload {
+        name: file_name
+            .rsplit_once('.')
+            .filter(|_| quadlet_type != QuadletType::SocketDropIn)
+            .map_or(file_name, |(stem, _)| stem)
+            .to_string(),
+        quadlet_type,
+        quadlet_contents: contents.to_string(),
+        systemd_unit_name: file_name.to_string(),
+        enabled_state: EnabledState::Enabled,
+        restart_policy: RestartPolicy::Always,
+    }
+}
+
+fn socket_file(file_name: &str, contents: &str) -> Workload {
+    unit_file(file_name, QuadletType::Socket, contents)
+}
+
+/// Runs stateless `plan` against in-memory desired and observed state with
+/// the given runtime units.
+fn plan_with_units(
+    desired: Vec<Workload>,
+    observed: Vec<Workload>,
+    units: Vec<ObservedUnit>,
+) -> (serde_json::Value, String) {
+    let desired_state = config_desired_state(desired, Vec::new());
+    let observed_state = config_observed_state_with_units(observed, units);
+    let deps = ReconcileDependencies {
+        load_desired: &|| Ok(desired_state.clone()),
+        read_observed: &|_| Ok(observed_state.clone()),
+        apply_plan: &|_, _| Ok(()),
+        restart_template_instances: false,
+    };
+    let output = plan_cmd::plan_stateless(&deps, false).expect("plan");
+    let machine = serde_json::from_str(&output.machine).expect("plan json");
+    (machine, strip_ansi(&output.summary))
+}
+
+const SOCKET_V1: &str = "[Socket]\nListenStream=8080\n";
+const SOCKET_V2: &str = "[Socket]\nListenStream=127.0.0.1:8080\n";
+
+fn stop_start(unit: &str) -> serde_json::Value {
+    serde_json::json!({"unit": unit, "disposition": "stop_start"})
+}
+
+fn has_entry(machine: &serde_json::Value, object: &str) -> bool {
+    machine["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .any(|entry| entry["object"]["name"] == object)
+}
+
+#[test]
+fn plan_shows_the_activated_service_of_a_socket_changed_while_its_service_runs() {
+    let (machine, summary) = plan_with_units(
+        vec![socket_file("traefik.socket", SOCKET_V2)],
+        vec![socket_file("traefik.socket", SOCKET_V1)],
+        vec![active_unit("traefik.service")],
+    );
+    let entry = entry_for(&machine, "traefik.socket");
+    assert_eq!(entry["action"], "update");
+    assert_eq!(entry["activated_service"], stop_start("traefik.service"));
+    assert!(!has_entry(&machine, "traefik.service"), "{machine}");
+    assert_eq!(machine["summary"]["changed_count"], 1);
+    assert_eq!(machine["summary"]["total_count"], 1);
+
+    let line = "service traefik.service will be stopped for the socket change and started again";
+    let entry_at = summary.find("[~] socket/traefik.socket").unwrap_or_else(|| panic!("{summary}"));
+    let line_at = summary.find(line).unwrap_or_else(|| panic!("{summary}"));
+    let diff_at = summary.find('Δ').unwrap_or_else(|| panic!("{summary}"));
+    assert!(entry_at < line_at && line_at < diff_at, "{summary}");
+}
+
+#[test]
+fn plan_shows_the_activated_service_of_a_socket_added_to_a_running_service() {
+    let app = unit_file("app.container", QuadletType::Container, "[Container]\nImage=a\n");
+    let (machine, _) = plan_with_units(
+        vec![socket_file("app.socket", SOCKET_V1), app.clone()],
+        vec![app],
+        vec![active_unit("app.service")],
+    );
+    let entry = entry_for(&machine, "app.socket");
+    assert_eq!(entry["action"], "create");
+    assert_eq!(entry["activated_service"], stop_start("app.service"));
+}
+
+#[test]
+fn plan_has_no_activated_service_when_the_service_is_inactive() {
+    let (machine, summary) = plan_with_units(
+        vec![socket_file("traefik.socket", SOCKET_V2)],
+        vec![socket_file("traefik.socket", SOCKET_V1)],
+        vec![inactive_unit("traefik.service")],
+    );
+    assert!(entry_for(&machine, "traefik.socket")
+        .get("activated_service")
+        .is_none());
+    assert!(!summary.contains("will be stopped for the socket change"), "{summary}");
+}
+
+#[test]
+fn plan_puts_the_activated_service_on_the_changed_drop_in_only() {
+    let dropin = |contents: &str| {
+        unit_file("alpha.socket.d/10-listen.conf", QuadletType::SocketDropIn, contents)
+    };
+    let (machine, _) = plan_with_units(
+        vec![socket_file("alpha.socket", SOCKET_V1), dropin("[Socket]\nBacklog=2\n")],
+        vec![socket_file("alpha.socket", SOCKET_V1), dropin("[Socket]\nBacklog=1\n")],
+        vec![active_unit("alpha.socket"), active_unit("alpha.service")],
+    );
+    let entries = machine["entries"].as_array().expect("entries");
+    let dropin_entry = entries
+        .iter()
+        .find(|entry| {
+            entry["object"]["name"]
+                .as_str()
+                .is_some_and(|name| name.contains("10-listen.conf"))
+        })
+        .unwrap_or_else(|| panic!("no drop-in entry: {machine}"));
+    assert_eq!(dropin_entry["activated_service"], stop_start("alpha.service"));
+    let socket_entry = entry_for(&machine, "alpha.socket");
+    assert_eq!(socket_entry["action"], "no_op");
+    assert!(socket_entry.get("activated_service").is_none(), "{machine}");
+}
+
+#[test]
+fn plan_puts_the_activated_service_on_both_sockets_of_one_running_service() {
+    let service = "Service=traefik.service\n";
+    let (machine, _) = plan_with_units(
+        vec![
+            socket_file("http.socket", &format!("{SOCKET_V2}{service}")),
+            socket_file("https.socket", &format!("[Socket]\nListenStream=443\n{service}")),
+        ],
+        vec![
+            socket_file("http.socket", &format!("{SOCKET_V1}{service}")),
+            socket_file("https.socket", &format!("[Socket]\nListenStream=8443\n{service}")),
+        ],
+        vec![active_unit("traefik.service")],
+    );
+    for socket in ["http.socket", "https.socket"] {
+        assert_eq!(
+            entry_for(&machine, socket)["activated_service"],
+            stop_start("traefik.service"),
+            "{machine}"
+        );
+    }
+}
+
+#[test]
+fn plan_has_no_activated_service_for_a_template_socket() {
+    let (machine, summary) = plan_with_units(
+        vec![
+            socket_file("app@.socket", SOCKET_V2),
+            unit_file("app@.container", QuadletType::Container, "[Container]\nImage=b\n"),
+        ],
+        vec![
+            socket_file("app@.socket", SOCKET_V1),
+            unit_file("app@.container", QuadletType::Container, "[Container]\nImage=a\n"),
+        ],
+        vec![active_unit("app@.service")],
+    );
+    assert!(
+        machine["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .all(|entry| entry.get("activated_service").is_none()),
+        "{machine}"
+    );
+    assert!(!summary.contains("will be stopped for the socket change"), "{summary}");
+}
+
+#[test]
+fn plan_has_no_activated_service_for_an_accepting_socket() {
+    let (machine, summary) = plan_with_units(
+        vec![socket_file("echo.socket", "[Socket]\nListenStream=127.0.0.1:7\nAccept=yes\n")],
+        vec![socket_file("echo.socket", "[Socket]\nListenStream=7\nAccept=yes\n")],
+        vec![active_unit("echo.socket"), active_unit("echo.service")],
+    );
+    let entry = entry_for(&machine, "echo.socket");
+    assert_eq!(entry["action"], "update");
+    assert!(entry.get("activated_service").is_none(), "{machine}");
+    assert!(!summary.contains("will be stopped for the socket change"), "{summary}");
 }

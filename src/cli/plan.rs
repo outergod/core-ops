@@ -5,7 +5,7 @@ use crate::cli::report::{
 use crate::core::audit::{build_audit_event, build_audit_record, summarize_evaluation, AuditEvent};
 use crate::core::errors::CoreError;
 use crate::core::evaluate::build_desired_snapshot_from_state;
-use crate::core::planner::annotate_template_instances;
+use crate::core::planner::{annotate_activated_services, annotate_template_instances};
 use crate::core::reconcile::{
     normalize_verification_results_for_desired, reconcile_deterministic_plan_with_runtime,
     reconcile_plan, ReconcileDependencies,
@@ -63,6 +63,7 @@ pub fn plan(deps: &ReconcileDependencies<'_>, verbose: bool) -> Result<PlanOutpu
     deterministic.plan.requested_repository = result.desired.requested_repository.clone();
     deterministic.plan.requested_ref = result.desired.requested_ref.clone();
     annotate_template_instances(&mut deterministic.plan, &result.template_instances);
+    annotate_activated_services(&mut deterministic.plan, &result.plan);
     deterministic.plan.last_applied_requested_repository = last_applied_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.requested_repository.clone());
@@ -151,6 +152,7 @@ pub fn plan_stateless(
     deterministic.plan.requested_repository = result.desired.requested_repository.clone();
     deterministic.plan.requested_ref = result.desired.requested_ref.clone();
     annotate_template_instances(&mut deterministic.plan, &result.template_instances);
+    annotate_activated_services(&mut deterministic.plan, &result.plan);
     let diffs = result.diffs;
     let mut audit = build_audit_record(&result.run.run_id, diffs.clone(), &result.plan, Vec::new());
     audit

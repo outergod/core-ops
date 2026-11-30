@@ -1,0 +1,122 @@
+scenario_id: accepted-socket-added-running-service
+title: Adding a socket to a running service stops the service, starts the socket and starts the service again
+description: A plain container service runs; the next revision adds a socket that activates it. Apply must stop the service, start the socket and start the service again instead of failing on systemd's "Socket service already active, refusing".
+scenario_classes:
+  - regression_detection
+source: accepted
+behavioral_claim: When a socket is newly added while the service it activates is active, plan shows `activated_service` for that service on the socket's entry, and apply stops the service, starts the socket and starts the service once, leaving both active and the socket listening.
+rationale: Regression guard for socket-restart-sequence. Before the fix a new socket was started directly; systemd refused because its service already ran, and runtime recovery retried the refused start on every run until the operator intervened.
+environment:
+  profile: single-blessed-vm
+fixtures:
+  repo_fixture: tests/fixtures/verification/repos/socket-restart-history
+  revision_under_test: listen-v1
+  repository_evolution:
+    history_fixture: tests/fixtures/verification/repos/socket-restart-history
+    revisions:
+      - nosocket-v1
+      - listen-v1
+    states:
+      - valid
+      - valid
+    transition_expectations:
+      - initial apply converges with frontend.service running as a plain container
+      - adding frontend.socket stops frontend.service, starts frontend.socket and starts frontend.service again
+steps:
+  - step_id: boot
+    step_type: boot
+    target: guest
+  - step_id: init-nosocket-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: nosocket-v1
+  - step_id: apply-nosocket-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: service-active
+    step_type: guest_command
+    target: guest
+    command: sudo systemctl is-active frontend.service
+  - step_id: init-listen-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: listen-v1
+      force: true
+  - step_id: plan-listen-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: plan
+      host: test-vm
+      mode: humane
+  - step_id: apply-listen-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: socket-and-service-active
+    step_type: guest_command
+    target: guest
+    command: sudo systemctl is-active frontend.socket frontend.service
+  - step_id: socket-listening
+    step_type: guest_command
+    target: guest
+    command: "sudo sh -lc 'ss -ltn | grep -qE \":18080[[:space:]]\"'"
+assertions:
+  - assertion_id: init-nosocket-v1-succeeded
+    assertion_type: step_exit_code_is
+    target: init-nosocket-v1
+    expected_state: "0"
+    failure_message: Init of nosocket-v1 did not exit successfully.
+  - assertion_id: apply-nosocket-v1-converged
+    assertion_type: step_stdout_contains
+    target: apply-nosocket-v1
+    expected_state: "Outcome: converged"
+    failure_message: Initial apply did not report converged outcome.
+  - assertion_id: service-active
+    assertion_type: step_exit_code_is
+    target: service-active
+    expected_state: "0"
+    failure_message: frontend.service was not active after the initial apply (scenario precondition).
+  - assertion_id: init-listen-v1-succeeded
+    assertion_type: step_exit_code_is
+    target: init-listen-v1
+    expected_state: "0"
+    failure_message: Init of listen-v1 did not exit successfully.
+  - assertion_id: plan-shows-activated-service
+    assertion_type: step_stdout_contains
+    target: plan-listen-v1
+    expected_state: "service frontend.service will be stopped for the socket change and started again"
+    failure_message: Plan did not show that frontend.service is stopped and started again for the new socket.
+  - assertion_id: apply-listen-v1-succeeded
+    assertion_type: step_exit_code_is
+    target: apply-listen-v1
+    expected_state: "0"
+    failure_message: Apply adding frontend.socket failed — systemd refused to start the socket because frontend.service was still active (regression check for the socket start sequence).
+  - assertion_id: apply-listen-v1-converged
+    assertion_type: step_stdout_contains
+    target: apply-listen-v1
+    expected_state: "Outcome: converged"
+    failure_message: Apply adding frontend.socket did not report converged outcome.
+  - assertion_id: socket-and-service-active
+    assertion_type: step_exit_code_is
+    target: socket-and-service-active
+    expected_state: "0"
+    failure_message: frontend.socket and frontend.service were not both active after adding the socket.
+  - assertion_id: socket-listening
+    assertion_type: step_exit_code_is
+    target: socket-listening
+    expected_state: "0"
+    failure_message: The host does not listen on :18080 after adding frontend.socket.

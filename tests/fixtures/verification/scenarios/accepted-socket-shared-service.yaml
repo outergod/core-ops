@@ -1,0 +1,138 @@
+scenario_id: accepted-socket-shared-service
+title: A template socket brackets no service, and a spaced Service= assignment names the service to bracket
+description: shared.service runs as a plain container. A drop-in change under the template socket app@.socket, whose Service= names shared.service, must leave shared.service untouched. A new web.socket written as `Service = shared.service` must stop and start shared.service around its start instead of being refused.
+scenario_classes:
+  - regression_detection
+source: accepted
+behavioral_claim: A template socket is never started, so changing it never stops or starts the service its Service= names. A socket's Service= is resolved with whitespace around `=`, so a new socket whose spaced Service= names a running service starts without systemd refusing it.
+rationale: Regression guard for two PR #53 review findings on socket-restart-sequence. (a) The planner resolved the Service= of template sockets; the activation guard then dropped the app@.socket restart but kept a stop and start of the non-template shared.service. (b) Directive matching required `Service=` without spaces, so `Service = shared.service` resolved to web.service, and the new web.socket was started directly while shared.service ran.
+environment:
+  profile: single-blessed-vm
+fixtures:
+  repo_fixture: tests/fixtures/verification/repos/socket-shared-service-history
+  revision_under_test: shared-v3
+  repository_evolution:
+    history_fixture: tests/fixtures/verification/repos/socket-shared-service-history
+    revisions:
+      - shared-v1
+      - shared-v2
+      - shared-v3
+    states:
+      - valid
+      - valid
+      - valid
+    transition_expectations:
+      - initial apply converges with shared.service active and the template socket written but not started
+      - the template socket's drop-in change keeps shared.service's invocation
+      - adding web.socket with a spaced Service= stops and starts shared.service around the socket start and converges
+steps:
+  - step_id: boot
+    step_type: boot
+    target: guest
+  - step_id: init-shared-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: shared-v1
+  - step_id: apply-shared-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: record-service-invocation
+    step_type: guest_command
+    target: guest
+    command: "sudo sh -lc 'systemctl is-active shared.service && systemctl show -p InvocationID --value shared.service > /var/tmp/shared-invocation && test -s /var/tmp/shared-invocation'"
+  - step_id: init-shared-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: shared-v2
+      force: true
+  - step_id: apply-shared-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: service-kept-after-template-change
+    step_type: guest_command
+    target: guest
+    command: "sudo sh -lc 'systemctl is-active shared.service && test \"$(systemctl show -p InvocationID --value shared.service)\" = \"$(cat /var/tmp/shared-invocation)\" && grep -qx Backlog=32 /etc/systemd/system/app@.socket.d/10-backlog.conf'"
+  - step_id: init-shared-v3
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: shared-v3
+      force: true
+  - step_id: apply-shared-v3
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: web-socket-and-service-active
+    step_type: guest_command
+    target: guest
+    command: "sudo sh -lc 'systemctl is-active web.socket shared.service && ss -ltn | grep -qE \":18095[[:space:]]\"'"
+assertions:
+  - assertion_id: init-shared-v1-succeeded
+    assertion_type: step_exit_code_is
+    target: init-shared-v1
+    expected_state: "0"
+    failure_message: Init of shared-v1 did not exit successfully.
+  - assertion_id: apply-shared-v1-converged
+    assertion_type: step_stdout_contains
+    target: apply-shared-v1
+    expected_state: "Outcome: converged"
+    failure_message: Initial apply did not report converged outcome.
+  - assertion_id: service-invocation-recorded
+    assertion_type: step_exit_code_is
+    target: record-service-invocation
+    expected_state: "0"
+    failure_message: shared.service was not active after the initial apply, or its invocation could not be recorded (scenario precondition).
+  - assertion_id: init-shared-v2-succeeded
+    assertion_type: step_exit_code_is
+    target: init-shared-v2
+    expected_state: "0"
+    failure_message: Init of shared-v2 did not exit successfully.
+  - assertion_id: apply-shared-v2-converged
+    assertion_type: step_stdout_contains
+    target: apply-shared-v2
+    expected_state: "Outcome: converged"
+    failure_message: Apply of the template socket's drop-in change did not report converged outcome.
+  - assertion_id: service-kept-after-template-change
+    assertion_type: step_exit_code_is
+    target: service-kept-after-template-change
+    expected_state: "0"
+    failure_message: shared.service was stopped or restarted by a drop-in change of the template socket app@.socket (its invocation changed), or the drop-in was not written (regression check for template sockets in the restart sequence).
+  - assertion_id: init-shared-v3-succeeded
+    assertion_type: step_exit_code_is
+    target: init-shared-v3
+    expected_state: "0"
+    failure_message: Init of shared-v3 did not exit successfully.
+  - assertion_id: apply-shared-v3-succeeded
+    assertion_type: step_exit_code_is
+    target: apply-shared-v3
+    expected_state: "0"
+    failure_message: Apply adding web.socket failed — `Service = shared.service` was not resolved, so the socket was started while shared.service ran and systemd refused it (regression check for whitespace around `=`).
+  - assertion_id: apply-shared-v3-converged
+    assertion_type: step_stdout_contains
+    target: apply-shared-v3
+    expected_state: "Outcome: converged"
+    failure_message: Apply adding web.socket did not report converged outcome.
+  - assertion_id: web-socket-and-service-active
+    assertion_type: step_exit_code_is
+    target: web-socket-and-service-active
+    expected_state: "0"
+    failure_message: web.socket and shared.service were not both active, or nothing listens on :18095, after adding web.socket.

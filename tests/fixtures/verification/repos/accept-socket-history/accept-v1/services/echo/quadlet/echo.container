@@ -1,0 +1,12 @@
+[Unit]
+Description=Accept regression workload, a plain service that shares the socket's stem
+
+[Container]
+Image=docker.io/library/caddy:2.10.2-alpine
+ContainerName=echo
+
+[Service]
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

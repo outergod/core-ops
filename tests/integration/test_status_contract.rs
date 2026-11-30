@@ -112,6 +112,7 @@ fn structured_diff_output_exposes_required_fields() {
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
             template_instances: Vec::new(),
+            activated_service: None,
             object_id: "alpha.service".to_string(),
             classification: DeterministicActionClass::Update,
             reason: "actual state diverged from desired snapshot".to_string(),
@@ -215,6 +216,7 @@ fn plan_count_summary_includes_recover_blocked_skipped_and_unchanged_counts() {
         entries: vec![
             PlanEntry {
                 instances: Vec::new(),
+                activated_service: None,
                 object: ManagedObjectRef {
                     resource_type: "service".to_string(),
                     name: "alpha.service".to_string(),
@@ -230,6 +232,7 @@ fn plan_count_summary_includes_recover_blocked_skipped_and_unchanged_counts() {
             },
             PlanEntry {
                 instances: Vec::new(),
+                activated_service: None,
                 object: ManagedObjectRef {
                     resource_type: "service".to_string(),
                     name: "beta.service".to_string(),
@@ -245,6 +248,7 @@ fn plan_count_summary_includes_recover_blocked_skipped_and_unchanged_counts() {
             },
             PlanEntry {
                 instances: Vec::new(),
+                activated_service: None,
                 object: ManagedObjectRef {
                     resource_type: "service".to_string(),
                     name: "gamma.service".to_string(),
@@ -260,6 +264,7 @@ fn plan_count_summary_includes_recover_blocked_skipped_and_unchanged_counts() {
             },
             PlanEntry {
                 instances: Vec::new(),
+                activated_service: None,
                 object: ManagedObjectRef {
                     resource_type: "service".to_string(),
                     name: "delta.service".to_string(),
@@ -294,6 +299,7 @@ fn delete_entries_preserve_specific_resource_types_when_missing_from_desired_gra
         actions: vec![
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "alpha.container".to_string(),
                 classification: DeterministicActionClass::Delete,
                 reason: "actual object is outside desired snapshot".to_string(),
@@ -302,6 +308,7 @@ fn delete_entries_preserve_specific_resource_types_when_missing_from_desired_gra
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "alpha.volume".to_string(),
                 classification: DeterministicActionClass::Delete,
                 reason: "actual object is outside desired snapshot".to_string(),
@@ -310,6 +317,7 @@ fn delete_entries_preserve_specific_resource_types_when_missing_from_desired_gra
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "alpha.socket".to_string(),
                 classification: DeterministicActionClass::Delete,
                 reason: "actual object is outside desired snapshot".to_string(),
@@ -318,6 +326,7 @@ fn delete_entries_preserve_specific_resource_types_when_missing_from_desired_gra
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "alpha.network".to_string(),
                 classification: DeterministicActionClass::Delete,
                 reason: "actual object is outside desired snapshot".to_string(),
@@ -417,6 +426,7 @@ fn apply_output_exposes_required_fields_and_omits_absent_optionals() {
         actions: vec![
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "alpha.service".to_string(),
                 classification: DeterministicActionClass::Update,
                 reason: "actual state diverged from desired snapshot".to_string(),
@@ -431,6 +441,7 @@ fn apply_output_exposes_required_fields_and_omits_absent_optionals() {
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "beta.service".to_string(),
                 classification: DeterministicActionClass::Blocked,
                 reason: "blocked prerequisite".to_string(),
@@ -439,6 +450,7 @@ fn apply_output_exposes_required_fields_and_omits_absent_optionals() {
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "delta.service".to_string(),
                 classification: DeterministicActionClass::NoOp,
                 reason: "no change".to_string(),
@@ -564,6 +576,7 @@ fn apply_output_promotes_noop_verification_failures_to_failed_terminal_events() 
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
             template_instances: Vec::new(),
+            activated_service: None,
             object_id: "frontend.container".to_string(),
             classification: DeterministicActionClass::NoOp,
             reason: "no change".to_string(),
@@ -617,6 +630,7 @@ fn apply_output_uses_recovered_terminal_state_for_recovery_actions() {
         scope_id: "host:alpha".to_string(),
         actions: vec![DeterministicPlannedAction {
             template_instances: Vec::new(),
+            activated_service: None,
             object_id: "frontend.container".to_string(),
             classification: DeterministicActionClass::Recover,
             reason: "runtime reconciliation required: unit not active: failed".to_string(),
@@ -664,6 +678,7 @@ fn result_and_explain_output_expose_required_fields() {
         actions: vec![
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "config:/etc/demo.conf".to_string(),
                 classification: DeterministicActionClass::Update,
                 reason: "actual state diverged from desired snapshot".to_string(),
@@ -677,6 +692,7 @@ fn result_and_explain_output_expose_required_fields() {
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "var-lib-demo.mount".to_string(),
                 classification: DeterministicActionClass::Recover,
                 reason: "runtime reconciliation required: unit not active: failed".to_string(),
@@ -778,6 +794,7 @@ fn contract_enum_values_and_ordering_remain_stable() {
         actions: vec![
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "alpha.service".to_string(),
                 classification: DeterministicActionClass::Recover,
                 reason: "runtime reconciliation required".to_string(),
@@ -786,6 +803,7 @@ fn contract_enum_values_and_ordering_remain_stable() {
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "beta.service".to_string(),
                 classification: DeterministicActionClass::NoOp,
                 reason: "declarative state matches desired state".to_string(),

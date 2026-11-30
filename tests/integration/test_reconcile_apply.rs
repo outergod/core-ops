@@ -300,6 +300,7 @@ fn apply_output_reports_failed_blocked_and_skipped_objects() {
         actions: vec![
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "alpha.service".to_string(),
                 classification: DeterministicActionClass::Update,
                 reason: "actual state diverged from desired snapshot".to_string(),
@@ -314,6 +315,7 @@ fn apply_output_reports_failed_blocked_and_skipped_objects() {
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "beta.service".to_string(),
                 classification: DeterministicActionClass::Blocked,
                 reason: "blocked prerequisite".to_string(),
@@ -322,6 +324,7 @@ fn apply_output_reports_failed_blocked_and_skipped_objects() {
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
+                activated_service: None,
                 object_id: "delta.service".to_string(),
                 classification: DeterministicActionClass::NoOp,
                 reason: "no change".to_string(),

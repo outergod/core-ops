@@ -207,3 +207,237 @@ impl Drop for PathGuard {
         std::env::set_var("PATH", &self.previous);
     }
 }
+
+// ── Socket start and restart sequence (quadlet-artifacts) ──
+
+const MARKER: &str = "# managed-by: core-ops\n";
+const TRAEFIK_V1: &str = "[Socket]\nListenStream=8080\n";
+const TRAEFIK_V2: &str = "[Socket]\nListenStream=127.0.0.1:8080\n";
+
+/// A host whose `traefik.socket` is managed with `TRAEFIK_V1`, and whose
+/// `systemctl` logs every call and reports `traefik.service` in
+/// `service_state` and every other unit active.
+struct SocketHost {
+    _path: PathGuard,
+    _unit_dir: UnitDirGuard,
+    root: PathBuf,
+    log_path: PathBuf,
+    quadlets: PathBuf,
+}
+
+fn socket_host(prefix: &str, service_state: &str, fail_service_start: bool) -> SocketHost {
+    let root = temp_dir(prefix);
+    let systemd = root.join("systemd");
+    let quadlets = root.join("quadlets");
+    fs::create_dir_all(&systemd).expect("systemd dir");
+    fs::create_dir_all(&quadlets).expect("quadlet dir");
+    fs::write(systemd.join("traefik.socket"), format!("{MARKER}{TRAEFIK_V1}")).expect("socket");
+
+    let log_path = root.join("systemctl.log");
+    let fail = if fail_service_start {
+        "if [ \"$1\" = start ] && [ \"$2\" = traefik.service ]; then\n  echo \"Job for traefik.service failed.\" >&2\n  exit 1\nfi\n"
+    } else {
+        ""
+    };
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> \"{log}\"\n{fail}if [ \"$1\" = show ]; then\n  if [ \"$2\" = traefik.service ]; then\n    echo ActiveState={service_state}\n  else\n    echo ActiveState=active\n  fi\n  echo UnitFileState=enabled\nfi\nexit 0\n",
+        log = log_path.display()
+    );
+    let bin = root.join("systemctl");
+    fs::write(&bin, script).expect("write stub");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let previous = std::env::var("PATH").unwrap_or_default();
+    std::env::set_var("PATH", format!("{}:{}", root.display(), previous));
+    std::env::set_var("CORE_OPS_SYSTEMD_UNIT_DIR", &systemd);
+    SocketHost {
+        _path: PathGuard { previous },
+        _unit_dir: UnitDirGuard,
+        root,
+        log_path,
+        quadlets,
+    }
+}
+
+impl SocketHost {
+    /// Mutating systemctl calls in order, without state queries.
+    fn mutations(&self) -> Vec<String> {
+        fs::read_to_string(&self.log_path)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| {
+                !line.starts_with("show") && !line.starts_with("is-system-running")
+                    && !line.starts_with("list-units")
+            })
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+struct UnitDirGuard;
+
+impl Drop for UnitDirGuard {
+    fn drop(&mut self) {
+        std::env::remove_var("CORE_OPS_SYSTEMD_UNIT_DIR");
+    }
+}
+
+fn traefik_desired() -> core_ops::core::types::DesiredState {
+    use core_ops::core::types::{Boundaries, BoundaryScope, DesiredState, Invariant, QuadletType};
+    DesiredState {
+        repository_ref: "repo".to_string(),
+        revision_id: "rev".to_string(),
+        requested_repository: None,
+        requested_ref: None,
+        workloads: vec![Workload {
+            name: "traefik".to_string(),
+            quadlet_type: QuadletType::Socket,
+            quadlet_contents: format!("{MARKER}{TRAEFIK_V2}"),
+            systemd_unit_name: "traefik.socket".to_string(),
+            enabled_state: EnabledState::Enabled,
+            restart_policy: RestartPolicy::Always,
+        }],
+        mount_declarations: Vec::new(),
+        mount_dependencies: Vec::new(),
+        managed_config_paths: Vec::new(),
+        managed_config_roots: Vec::new(),
+        invariants: vec![Invariant::BoundariesDeclared, Invariant::DeterministicPlan],
+        boundaries: Boundaries {
+            scopes: vec![BoundaryScope::QuadletSystemd],
+        },
+    }
+}
+
+/// Observes the stubbed host, plans and applies the changed socket.
+fn apply_changed_socket(host: &SocketHost) {
+    use core_ops::io::apply::apply_plan_with_desired;
+    use core_ops::io::observed::read_observed_state;
+    let desired = traefik_desired();
+    let observed = read_observed_state(&host.quadlets, Some(&desired), None).expect("observed");
+    let plan = core_ops::core::planner::plan(&desired, &observed).expect("plan");
+    apply_plan_with_desired(&plan, &desired, &host.quadlets, true).expect("apply");
+}
+
+#[test]
+fn apply_brackets_a_socket_restart_with_its_running_service() {
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let host = socket_host("core_ops_socket_active", "active", false);
+    apply_changed_socket(&host);
+    assert_eq!(
+        host.mutations(),
+        vec![
+            "daemon-reload",
+            "stop traefik.service",
+            "restart traefik.socket",
+            "start traefik.service",
+        ]
+    );
+}
+
+#[test]
+fn apply_restarts_only_the_socket_when_its_service_is_inactive() {
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let host = socket_host("core_ops_socket_inactive", "inactive", false);
+    apply_changed_socket(&host);
+    assert_eq!(
+        host.mutations(),
+        vec!["daemon-reload", "restart traefik.socket"]
+    );
+}
+
+/// Runs a live `core-ops apply` of a source repository whose
+/// `traefik.socket` listens on `TRAEFIK_V2`.
+fn live_apply(
+    host: &SocketHost,
+) -> (
+    Result<core_ops::cli::apply::ApplyReportBundle, core_ops::core::errors::CoreError>,
+    String,
+) {
+    use core_ops::cli::apply::{apply_with_report_streaming, ApplyTarget};
+    use core_ops::cli::report::ApplyHumanMode;
+    use core_ops::io::repo::HOST_OVERRIDE_ENV;
+    std::env::set_var(HOST_OVERRIDE_ENV, "example-host");
+    let repo = host.root.join("repo");
+    let svc = repo.join("services/traefik/systemd");
+    fs::create_dir_all(&svc).expect("service dir");
+    fs::write(svc.join("traefik.socket"), TRAEFIK_V2).expect("socket");
+    fs::create_dir_all(repo.join("hosts/example-host")).expect("hosts");
+    fs::write(
+        repo.join("hosts/example-host/host.yaml"),
+        "host: example-host\nservices:\n  - traefik\n",
+    )
+    .expect("host.yaml");
+    let rev = crate::integration::source_repo_support::git_init_commit(&repo);
+
+    let mut transcript = String::new();
+    let result = apply_with_report_streaming(
+        &ApplyTarget::initd(repo.to_str().unwrap(), &rev, None),
+        &host.quadlets,
+        true,
+        false,
+        ApplyHumanMode::Default,
+        |chunk| transcript.push_str(chunk),
+    );
+    (result, strip_ansi(&transcript))
+}
+
+fn strip_ansi(value: &str) -> String {
+    let mut output = String::new();
+    let mut chars = value.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            for next in chars.by_ref() {
+                if next.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            output.push(ch);
+        }
+    }
+    output
+}
+
+#[test]
+fn live_apply_reports_the_restart_sequence_on_the_socket_entry() {
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let _host_guard = crate::integration::source_repo_support::HostGuard::capture();
+    let host = socket_host("core_ops_socket_live", "active", false);
+    let (result, transcript) = live_apply(&host);
+    let output = result.unwrap_or_else(|err| panic!("apply failed: {err}\n{transcript}"));
+
+    assert_eq!(output.result.run.summary, "converged", "{transcript}");
+    assert!(transcript.contains("socket/traefik.socket"), "{transcript}");
+    let updating = transcript.find("updating...").unwrap_or_else(|| panic!("{transcript}"));
+    let updated = transcript.rfind("updated").unwrap_or_else(|| panic!("{transcript}"));
+    assert!(updating < updated, "{transcript}");
+    assert!(!transcript.contains("traefik.service"), "{transcript}");
+    let log = host.mutations();
+    let stop = log.iter().position(|l| l == "stop traefik.service").expect("stop");
+    let restart = log.iter().position(|l| l == "restart traefik.socket").expect("restart");
+    let start = log.iter().position(|l| l == "start traefik.service").expect("start");
+    assert!(stop < restart && restart < start, "{log:?}");
+
+    let machine: serde_json::Value =
+        serde_json::from_str(&output.machine_report).expect("json");
+    assert_eq!(machine["summary"]["changed_count"], 1, "{machine}");
+}
+
+#[test]
+fn live_apply_reports_a_failed_service_start_on_the_socket_entry() {
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let _host_guard = crate::integration::source_repo_support::HostGuard::capture();
+    let host = socket_host("core_ops_socket_live_fail", "active", true);
+    let (result, transcript) = live_apply(&host);
+
+    assert!(result.is_err(), "apply must fail: {transcript}");
+    let block_at = transcript
+        .find("socket/traefik.socket")
+        .unwrap_or_else(|| panic!("{transcript}"));
+    let block = &transcript[block_at..];
+    assert!(block.contains("failed"), "{transcript}");
+    assert!(block.contains("(service traefik.service)"), "{transcript}");
+}
