@@ -202,6 +202,17 @@ where
                     } else {
                         return Err(ApplyError::MissingWorkload(action.target.clone()));
                     }
+                } else if is_systemd_unit_dir_target(&action.target) {
+                    // quadlet-artifacts/Native unit placement: delete exactly
+                    // the unit file, leaving operator drop-ins in
+                    // `<unit>.d/` next to it in place.
+                    let path = systemd_unit_dir().join(&action.target);
+                    if path.is_file() {
+                        fs::remove_file(&path)?;
+                        files_removed.push(path.display().to_string());
+                    } else {
+                        return Err(ApplyError::MissingWorkload(action.target.clone()));
+                    }
                 } else {
                     let target_dir = target_dir_for_name(quadlet_dir, &action.target);
                     let mut removed = false;
@@ -461,31 +472,31 @@ fn target_dir_for_workload(quadlet_dir: &Path, workload: &Workload) -> PathBuf {
         | QuadletType::Automount
         | QuadletType::Timer
         | QuadletType::Target
-        | QuadletType::Path => systemd_unit_dir(),
+        | QuadletType::Path
+        | QuadletType::Service => systemd_unit_dir(),
         QuadletType::ConfigFile => PathBuf::from("/"),
         _ => quadlet_dir.to_path_buf(),
     }
 }
 
-fn target_dir_for_name(quadlet_dir: &Path, target: &str) -> PathBuf {
-    if target.contains(".socket.d/")
+/// Whether a plan target names a file in the systemd unit directory. Mirrors
+/// target_dir_for_workload's allow-list so removal resolves the same path as
+/// creation (Codex P1 on PR #28).
+fn is_systemd_unit_dir_target(target: &str) -> bool {
+    target.contains(".socket.d/")
         || Path::new(target)
             .extension()
             .and_then(|ext| ext.to_str())
-            .map(|ext| {
-                // Mirror target_dir_for_workload's allow-list so removal
-                // resolves the same path as creation. Codex P1 on PR #28:
-                // the previous list was missing timer/target/path, so
-                // removing a desired-removed *.timer (etc.) failed with
-                // MissingWorkload because the removal path couldn't
-                // locate the on-disk file under systemd_unit_dir.
+            .is_some_and(|ext| {
                 matches!(
                     ext,
-                    "socket" | "mount" | "automount" | "timer" | "target" | "path"
+                    "service" | "socket" | "mount" | "automount" | "timer" | "target" | "path"
                 )
             })
-            == Some(true)
-    {
+}
+
+fn target_dir_for_name(quadlet_dir: &Path, target: &str) -> PathBuf {
+    if is_systemd_unit_dir_target(target) {
         systemd_unit_dir()
     } else if target.starts_with("/etc/") {
         PathBuf::from("/")
@@ -724,7 +735,7 @@ mod tests {
         // tries to delete from quadlet_dir and silently no-ops.
         let _scope = ScopedEnv::set(SYSTEMD_UNIT_DIR_ENV, "/etc/systemd/system");
         let quadlet_dir = Path::new("/etc/containers/systemd");
-        for unit in ["backup.timer", "readiness.target", "inbox.path"] {
+        for unit in ["backup.timer", "readiness.target", "inbox.path", "cleanup.service"] {
             assert_eq!(
                 target_dir_for_name(quadlet_dir, unit),
                 Path::new("/etc/systemd/system").to_path_buf(),

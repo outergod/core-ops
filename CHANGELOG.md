@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on Keep a Changelog, and this project uses semantic
 versioning for public release policy decisions.
 
+## [4.1.0] - 2026-11-30
+
+### Changed
+
+- `systemd/` now accepts native `.service` units, activated like containers: on-demand when a managed timer or path names them or they set `[X-CoreOps] Activation=on-demand`, socket-activated by a same-stem socket, and enabled when their `[Install]` names a target.
+
 ## [4.0.0] - 2026-11-30
 
 ### Changed

@@ -228,6 +228,21 @@ fn template_timer_volume_and_container_instance_file_load() {
 }
 
 #[test]
+fn template_native_service_loads() {
+    let state = load_template_repo(&[(
+        "systemd/backup@.service",
+        "[Service]\nType=oneshot\nExecStart=/usr/bin/true %i\n",
+    )])
+    .expect("template native service loads");
+    let workload = state
+        .workloads
+        .iter()
+        .find(|w| w.systemd_unit_name == "backup@.service")
+        .expect("backup@.service in desired state");
+    assert_eq!(workload.quadlet_type, core_ops::core::types::QuadletType::Service);
+}
+
+#[test]
 fn template_pod_is_rejected() {
     let err = load_template_repo(&[("quadlet/grp@.pod", "[Pod]\n")])
         .expect_err("template pod rejected");

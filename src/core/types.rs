@@ -348,6 +348,10 @@ pub enum QuadletType {
     /// Native systemd path unit (`*.path`). Activates a paired service
     /// when a watched filesystem location changes.
     Path,
+    /// Native systemd service unit (`*.service`) from a service's `systemd/`
+    /// directory. Written verbatim to the systemd unit directory and activated
+    /// like a container.
+    Service,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

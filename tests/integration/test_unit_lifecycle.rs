@@ -902,3 +902,93 @@ fn alias_links_of_enabled_units_are_not_managed_units() {
     let plan = core_ops::core::planner::plan(&desired, &observed).expect("plan");
     assert!(plan.actions.is_empty(), "{:?}", plan.actions);
 }
+
+// ── Native services (quadlet-artifacts) ──
+
+const CLEANUP_SERVICE: &str =
+    "[Service]\nType=oneshot\nExecStart=/usr/bin/sh -c 'echo run >> /var/tmp/runs'\n";
+
+fn service_workload(unit: &str, contents: &str) -> Workload {
+    Workload {
+        name: unit.trim_end_matches(".service").to_string(),
+        quadlet_type: core_ops::core::types::QuadletType::Service,
+        quadlet_contents: contents.to_string(),
+        systemd_unit_name: unit.to_string(),
+        enabled_state: EnabledState::Enabled,
+        restart_policy: RestartPolicy::Always,
+    }
+}
+
+/// quadlet-artifacts/Stale native unit discovery: a marked leftover service is
+/// removed, while an unmarked service in the unit directory and a service file
+/// in the Quadlet directory are neither observed nor removed.
+#[test]
+fn stale_native_services_are_discovered_only_by_their_marker() {
+    use core_ops::io::observed::read_observed_state;
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let host = native_host("core_ops_stale_native_service", &[], None);
+    let systemd = host.root.join("systemd");
+    let leftover = systemd.join("leftover.service");
+    let operator = systemd.join("sshd-keygen.service");
+    let legacy = host.quadlets.join("legacy.service");
+    fs::write(&leftover, format!("{MARKER}{CLEANUP_SERVICE}")).expect("leftover");
+    fs::write(&operator, CLEANUP_SERVICE).expect("operator service");
+    fs::write(&legacy, CLEANUP_SERVICE).expect("legacy service");
+    let desired = desired_with(Vec::new());
+
+    let observed = read_observed_state(&host.quadlets, Some(&desired), None).expect("observed");
+    let names: Vec<&str> = observed
+        .workloads
+        .iter()
+        .map(|w| w.systemd_unit_name.as_str())
+        .collect();
+    assert_eq!(names, vec!["leftover.service"]);
+
+    plan_and_apply(&host, &desired, true).expect("apply");
+    assert_eq!(
+        host.mutations(),
+        vec!["stop leftover.service", "disable leftover.service", "daemon-reload"]
+    );
+    assert!(!leftover.exists());
+    assert!(operator.exists());
+    assert!(legacy.exists());
+}
+
+/// quadlet-artifacts/Native unit placement: a native service is written to the
+/// systemd unit directory, and its removal deletes exactly the unit file,
+/// leaving operator drop-ins in place. The same holds for a timer.
+#[test]
+fn native_unit_removal_keeps_operator_drop_ins() {
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let host = native_host("core_ops_native_service_dropins", &[], None);
+    let systemd = host.root.join("systemd");
+    let desired = desired_with(vec![
+        service_workload("cleanup.service", &format!("{MARKER}{CLEANUP_SERVICE}")),
+        timer_workload("cleanup.timer", &format!("{MARKER}{FETCH_TIMER}")),
+    ]);
+
+    plan_and_apply(&host, &desired, true).expect("create");
+    let service_file = systemd.join("cleanup.service");
+    let timer_file = systemd.join("cleanup.timer");
+    assert_eq!(
+        fs::read_to_string(&service_file).expect("service written"),
+        format!("{MARKER}{CLEANUP_SERVICE}")
+    );
+    assert!(timer_file.is_file());
+    assert!(!host.quadlets.join("cleanup.service").exists());
+
+    let mut drop_ins = Vec::new();
+    for unit in ["cleanup.service", "cleanup.timer"] {
+        let dir = systemd.join(format!("{unit}.d"));
+        fs::create_dir_all(&dir).expect("drop-in dir");
+        fs::write(dir.join("10-local.conf"), "[Unit]\nDescription=local\n").expect("drop-in");
+        drop_ins.push(dir.join("10-local.conf"));
+    }
+
+    plan_and_apply(&host, &desired_with(Vec::new()), true).expect("remove");
+    assert!(!service_file.exists());
+    assert!(!timer_file.exists());
+    for drop_in in drop_ins {
+        assert!(drop_in.is_file(), "{} kept", drop_in.display());
+    }
+}

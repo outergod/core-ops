@@ -144,7 +144,7 @@ For a template present on the host but absent from desired state, the plan SHALL
 - **THEN** the plan deletes the file and reloads systemd and contains no stop action
 
 ### Requirement: On-demand unit recognition
-The runtime unit of a desired `.container` SHALL be on-demand when the quadlet's `[X-CoreOps]` section sets `Activation=on-demand`, or when a desired `.timer` or `.path` that is not a template names it as its target: the last `Unit=` assignment in the unit's `[Timer]` or `[Path]` section, else `<stem>.service`. Assignments allow whitespace around `=`, and comment lines are skipped. A target that is not the runtime unit of a desired `.container` SHALL be ignored.
+The runtime unit of a desired `.container` or native `.service` that is not a template SHALL be on-demand when its `[X-CoreOps]` section sets `Activation=on-demand`, or when a desired `.timer` or `.path` that is not a template names it as its target: the last `Unit=` assignment in the unit's `[Timer]` or `[Path]` section, else `<stem>.service`. Assignments allow whitespace around `=`, and comment lines are skipped. A target that is not the runtime unit of such a desired unit SHALL be ignored.
 
 #### Scenario: Timer names its service
 - **WHEN** `site-fetch.timer` contains `Unit=site-fetch.service` and `site-fetch.container` is desired
@@ -170,8 +170,16 @@ The runtime unit of a desired `.container` SHALL be on-demand when the quadlet's
 - **WHEN** `site-fetch.timer` names `site-build@main.service`
 - **THEN** no managed unit becomes on-demand and the plan does not fail
 
+#### Scenario: Timer names a native service
+- **WHEN** `cleanup.timer` contains `Unit=cleanup.service` and a native `cleanup.service` is desired
+- **THEN** `cleanup.service` is on-demand
+
+#### Scenario: Native service with the marker
+- **WHEN** a native `rotate.service` contains `[X-CoreOps]` with `Activation=on-demand`
+- **THEN** `rotate.service` is on-demand
+
 ### Requirement: Activation marker validation
-`Activation=` in an `[X-CoreOps]` section SHALL accept only the value `on-demand`, and SHALL appear only in `.container` quadlets. Any other value SHALL fail the load with `unsupported X-CoreOps Activation value in <unit>: <value>`; the key in any other unit SHALL fail the load with `X-CoreOps Activation is supported only in .container quadlets: <unit>`. Other `[X-CoreOps]` keys in quadlets SHALL keep their current handling.
+`Activation=` in an `[X-CoreOps]` section SHALL accept only the value `on-demand`, and SHALL appear only in `.container` quadlets and native `.service` units. Any other value SHALL fail the load with `unsupported X-CoreOps Activation value in <unit>: <value>`; the key in any other unit SHALL fail the load with `X-CoreOps Activation is supported only in .container and .service units: <unit>`. Other `[X-CoreOps]` keys SHALL keep their current handling.
 
 #### Scenario: Unknown value
 - **WHEN** `site-deploy.container` contains `[X-CoreOps]` with `Activation=lazy`
@@ -179,7 +187,7 @@ The runtime unit of a desired `.container` SHALL be on-demand when the quadlet's
 
 #### Scenario: Marker on a volume
 - **WHEN** `cache.volume` contains `[X-CoreOps]` with `Activation=on-demand`
-- **THEN** the load fails with `X-CoreOps Activation is supported only in .container quadlets: cache.volume`
+- **THEN** the load fails with `X-CoreOps Activation is supported only in .container and .service units: cache.volume`
 
 ### Requirement: On-demand activation guard
 core-ops SHALL NOT start or restart an on-demand unit, whichever rule would otherwise schedule it, including the lifecycle on create and change, config-driven restarts, the service start for a created socket, and runtime recovery. The one exception is the socket service pass, which starts again a service that the same plan stopped for a socket start or restart. An on-demand unit SHALL still be stopped when its quadlet is removed and when a socket start or restart requires it.
@@ -228,7 +236,7 @@ Verification SHALL pass an on-demand unit when systemd loaded it and its last ru
 - **THEN** the entry for `site-deploy.container` is `no_op` with reason `on-demand unit's last run failed: exit-code`, and the plan contains no start
 
 ### Requirement: Installable native units
-A desired native unit (`.socket`, `.timer`, `.path`, `.target`, `.mount` or `.automount`) that is not a template SHALL be installable when its `[Install]` section assigns a non-empty `WantedBy=`, `RequiredBy=`, `UpheldBy=` or `Alias=`. Assignments allow whitespace around `=`, and comment lines are skipped. Quadlets, socket drop-ins, config payloads and templates SHALL never be installable.
+A desired native unit (`.service`, `.socket`, `.timer`, `.path`, `.target`, `.mount` or `.automount`) that is not a template SHALL be installable when its `[Install]` section assigns a non-empty `WantedBy=`, `RequiredBy=`, `UpheldBy=` or `Alias=`. Assignments allow whitespace around `=`, and comment lines are skipped. Quadlets, socket drop-ins, config payloads and templates SHALL never be installable.
 
 #### Scenario: Timer wanted by timers.target
 - **WHEN** `site-fetch.timer` contains `[Install]` with `WantedBy=timers.target`
@@ -249,6 +257,10 @@ A desired native unit (`.socket`, `.timer`, `.path`, `.target`, `.mount` or `.au
 #### Scenario: Template timer
 - **WHEN** `backup@.timer` contains `[Install]` with `WantedBy=timers.target`
 - **THEN** `backup@.timer` is not installable, and core-ops never enables or disables it
+
+#### Scenario: Native service wanted by multi-user.target
+- **WHEN** a native `relay.service` contains `[Install]` with `WantedBy=multi-user.target`
+- **THEN** `relay.service` is installable
 
 ### Requirement: Native unit enable and disable lifecycle
 After writing a created or changed installable unit, the plan SHALL run `systemctl reenable <unit>`. After writing a changed native unit that is no longer installable, it SHALL run `systemctl disable <unit>`. Before deleting a removed native unit's file, and after stopping it, it SHALL run `systemctl disable <unit>`. Enabling SHALL NOT start a unit. With `apply --no-reload`, both commands SHALL get `--no-reload`. `Alias=` links SHALL NOT count as managed units.

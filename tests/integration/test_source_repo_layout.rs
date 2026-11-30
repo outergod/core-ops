@@ -1,4 +1,4 @@
-use core_ops::core::types::DesiredState;
+use core_ops::core::types::{DesiredState, QuadletType};
 use core_ops::io::repo::RepoError;
 
 use crate::integration::source_repo_support::{
@@ -72,6 +72,57 @@ fn systemd_payload_accepts_timer_target_and_path_extensions() {
             "missing {unit} in {names:?}"
         );
     }
+}
+
+// source-layout/Systemd payload kind: a native service loads as its own kind,
+// and quadlet-artifacts/Native unit ownership marker: it carries the marker.
+#[test]
+fn systemd_payload_accepts_native_service_with_marker() {
+    let (tmp, services, hosts) = materialize_skeleton();
+    let svc_systemd = services.join("hostjobs/systemd");
+    std::fs::create_dir_all(&svc_systemd).unwrap();
+    std::fs::write(
+        svc_systemd.join("cleanup.service"),
+        "[Service]\nType=oneshot\nExecStart=/usr/bin/true\n",
+    )
+    .unwrap();
+    write_host_yaml(&hosts, "example-host", &["hostjobs"]);
+    let rev = git_init_commit(tmp.path());
+
+    let state = load_with_host(tmp.path(), &rev, "example-host").expect("load");
+    let service = state
+        .workloads
+        .iter()
+        .find(|w| w.systemd_unit_name == "cleanup.service")
+        .expect("cleanup.service in desired state");
+    assert_eq!(service.quadlet_type, QuadletType::Service);
+    assert!(
+        service
+            .quadlet_contents
+            .starts_with("# managed-by: core-ops\n[Service]"),
+        "marker injected: {}",
+        service.quadlet_contents
+    );
+}
+
+// source-layout/Systemd payload kind: a container under `systemd/` is rejected.
+#[test]
+fn systemd_payload_rejects_container() {
+    let (tmp, services, hosts) = materialize_skeleton();
+    let svc_systemd = services.join("alpha/systemd");
+    std::fs::create_dir_all(&svc_systemd).unwrap();
+    std::fs::write(svc_systemd.join("foo.container"), "[Container]\nImage=alpine\n").unwrap();
+    write_host_yaml(&hosts, "example-host", &["alpha"]);
+    let rev = git_init_commit(tmp.path());
+
+    let err = load_with_host(tmp.path(), &rev, "example-host").expect_err("rejected");
+    assert!(
+        matches!(
+            err,
+            RepoError::InvalidPayloadKindFile { kind: "systemd", ref path } if path.ends_with("systemd/foo.container")
+        ),
+        "expected InvalidPayloadKindFile(kind=systemd), got {err:?}"
+    );
 }
 
 // ---- Codex P2 #1: reject unrecognized non-.d directories in payload trees ----

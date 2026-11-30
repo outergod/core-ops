@@ -141,7 +141,7 @@ Files directly under a service's `quadlet/` directory SHALL be Quadlet units wit
 - **THEN** the load fails with `quadlet payload kind cannot accept file: <path>/quadlet/foo.socket`
 
 ### Requirement: Systemd payload kind
-Files directly under a service's `systemd/` directory SHALL be native systemd units with the extension `.socket`, `.mount`, `.automount`, `.timer`, `.target` or `.path`. A file with any other extension, or with none, SHALL fail with `systemd payload kind cannot accept file: <path>`. Files whose name begins with `.` SHALL be ignored.
+Files directly under a service's `systemd/` directory SHALL be native systemd units with the extension `.service`, `.socket`, `.mount`, `.automount`, `.timer`, `.target` or `.path`. A file with any other extension, or with none, SHALL fail with `systemd payload kind cannot accept file: <path>`. Files whose name begins with `.` SHALL be ignored.
 
 #### Scenario: Timer, target and path units load
 - **WHEN** a service's `systemd/` contains `a.timer`, `a.target` and `a.path`
@@ -150,6 +150,10 @@ Files directly under a service's `systemd/` directory SHALL be native systemd un
 #### Scenario: Container placed under systemd
 - **WHEN** `services/alpha/systemd/foo.container` exists
 - **THEN** the load fails with `systemd payload kind cannot accept file: <path>`
+
+#### Scenario: Native service loads
+- **WHEN** a service's `systemd/` contains `cleanup.service`
+- **THEN** `cleanup.service` appears in the desired state as a native service
 
 ### Requirement: Drop-in directory shape
 Subdirectories of `quadlet/` or `systemd/` SHALL be named `<unit>.<ext>.d`. `<ext>` SHALL be accepted by that payload kind, or the load fails with a payload-kind error. Any other subdirectory SHALL be rejected as a legacy layout artifact. Files in a drop-in directory SHALL end in `.conf`; any other file fails with `invalid drop-in: unsupported drop-in extension: <file>`. Hidden files and nested directories SHALL be ignored.
@@ -394,7 +398,7 @@ After migration, the set of host destination paths SHALL equal the set before mi
 - **THEN** the migrated service has `service.yaml` with `config-root: traefik`
 
 ### Requirement: Template stems by unit kind
-The loader SHALL accept a unit file whose stem ends in `@` only with the extension `.container`, `.volume`, `.network`, `.socket`, `.timer`, `.path` or `.target`. Such a file with the extension `.pod`, `.mount` or `.automount`, in a service or a host overlay, SHALL fail the load with `template unit not supported: <path>`. Drop-ins for an accepted template SHALL follow the same rules as for any unit of its kind.
+The loader SHALL accept a unit file whose stem ends in `@` only with the extension `.container`, `.volume`, `.network`, `.service`, `.socket`, `.timer`, `.path` or `.target`. Such a file with the extension `.pod`, `.mount` or `.automount`, in a service or a host overlay, SHALL fail the load with `template unit not supported: <path>`. Drop-ins for an accepted template SHALL follow the same rules as for any unit of its kind.
 
 #### Scenario: Template container with a drop-in
 - **WHEN** `services/build/quadlet/site-build@.container` and `services/build/quadlet/site-build@.container.d/10-env.conf` exist
@@ -411,6 +415,10 @@ The loader SHALL accept a unit file whose stem ends in `@` only with the extensi
 #### Scenario: Template pod rejected
 - **WHEN** `services/build/quadlet/grp@.pod` exists
 - **THEN** the load fails with `template unit not supported: <path>/quadlet/grp@.pod`
+
+#### Scenario: Template native service
+- **WHEN** `services/backup/systemd/backup@.service` exists
+- **THEN** the desired state contains `backup@.service`
 
 ### Requirement: Quadlet instance files are limited to containers
 A `.volume`, `.network` or `.pod` file whose stem contains `@` anywhere other than as its last character, in a service or a host overlay, SHALL fail the load with `template instance file not supported: <path>`. A `.container` file with text after the `@`, such as `site-build@main.container`, SHALL load as an ordinary container.
@@ -433,3 +441,7 @@ Two desired artifacts whose runtime units, or template units, have the same name
 #### Scenario: Volume and container share a unit name
 - **WHEN** the selected services contain `data.volume` and `data-volume.container`
 - **THEN** `core-ops plan` fails with `validation error: runtime unit conflict: data-volume.service (data-volume.container, data.volume)` and exits 1
+
+#### Scenario: Native service and container share a unit name
+- **WHEN** the selected services contain `systemd/app.service` and `quadlet/app.container`
+- **THEN** `core-ops plan` fails with `validation error: runtime unit conflict: app.service (app.container, app.service)` and exits 1

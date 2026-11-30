@@ -4,7 +4,7 @@ use crate::core::types::{
     ObservedState, QuadletType, UnitActiveState, VerificationResult, VerificationStatus, Workload,
 };
 use crate::core::unit::{
-    is_installable_unit, is_template_unit_file, systemd_unit_for_quadlet_file,
+    is_installable_unit, is_service_like, is_template_unit_file, systemd_unit_for_quadlet_file,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -159,25 +159,25 @@ fn last_socket_assignment<'a>(socket: &'a Workload, all: &'a [Workload], key: &s
     current
 }
 
-/// Runtime unit names of the desired `.container` units that are on-demand
-/// (unit-activation/On-demand unit recognition): marked `[X-CoreOps]
-/// Activation=on-demand`, or named as the target of a desired non-template
-/// `.timer` or `.path`. Each input is a desired unit's file name, quadlet type
-/// and contents. Template containers are never on-demand: their instances are
-/// already outside core-ops' activation.
+/// Runtime unit names of the desired `.container` and native `.service` units
+/// that are on-demand (unit-activation/On-demand unit recognition): marked
+/// `[X-CoreOps] Activation=on-demand`, or named as the target of a desired
+/// non-template `.timer` or `.path`. Each input is a desired unit's file name,
+/// quadlet type and contents. Templates are never on-demand: their instances
+/// are already outside core-ops' activation.
 pub fn on_demand_units<'a>(
     units: impl IntoIterator<Item = (&'a str, &'a QuadletType, &'a str)>,
 ) -> BTreeSet<String> {
     let units: Vec<_> = units.into_iter().collect();
-    let containers: BTreeSet<String> = units
+    let services: BTreeSet<String> = units
         .iter()
-        .filter(|(name, kind, _)| **kind == QuadletType::Container && !is_template_unit_file(name))
+        .filter(|(name, kind, _)| is_service_like(kind) && !is_template_unit_file(name))
         .map(|(name, _, _)| systemd_unit_for_quadlet_file(name))
         .collect();
     let mut on_demand = BTreeSet::new();
     for (name, kind, contents) in &units {
         let target = match kind {
-            QuadletType::Container if !is_template_unit_file(name) => {
+            kind if is_service_like(kind) && !is_template_unit_file(name) => {
                 if last_section_assignment(contents, "X-CoreOps", "Activation")
                     != Some(ON_DEMAND_ACTIVATION)
                 {
@@ -197,7 +197,7 @@ pub fn on_demand_units<'a>(
             }
             _ => continue,
         };
-        if containers.contains(&target) {
+        if services.contains(&target) {
             on_demand.insert(target);
         }
     }

@@ -315,6 +315,35 @@ fn stateless_plan_honors_explicit_audit_dir() {
 }
 
 #[test]
+fn stateless_plan_rejects_native_service_sharing_a_container_unit() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    write_minimal_layout(tmp.path());
+    let alpha = tmp.path().join("services/alpha");
+    std::fs::create_dir_all(alpha.join("systemd")).expect("systemd dir");
+    std::fs::write(
+        alpha.join("quadlet/app.container"),
+        "[Container]\nImage=alpine\n",
+    )
+    .expect("container");
+    std::fs::write(
+        alpha.join("systemd/app.service"),
+        "[Service]\nExecStart=/usr/bin/true\n",
+    )
+    .expect("service");
+    let qdir = quadlet_dir();
+    let output = run_plan(tmp.path(), "example", &qdir);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr: String = String::from_utf8_lossy(&output.stderr)
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '│')
+        .collect();
+    assert!(
+        stderr.contains("validationerror:runtimeunitconflict:app.service(app.container,app.service)"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
 fn stateless_plan_rejects_artifacts_sharing_a_runtime_unit() {
     let tmp = tempfile::TempDir::new().expect("tempdir");
     write_minimal_layout(tmp.path());

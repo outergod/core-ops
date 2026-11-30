@@ -192,9 +192,45 @@ fn activation_marker_on_a_volume_fails_the_load() {
     )
     .expect_err("must fail");
     assert!(
-        err.contains("X-CoreOps Activation is supported only in .container quadlets: cache.volume"),
+        err.contains(
+            "X-CoreOps Activation is supported only in .container and .service units: cache.volume"
+        ),
         "{err}"
     );
+}
+
+#[test]
+fn activation_marker_on_a_native_service_loads() {
+    evaluate_artifact(
+        "rotate.service",
+        QuadletType::Service,
+        "[Service]\nType=oneshot\nExecStart=/usr/bin/true\n\n[X-CoreOps]\nActivation=on-demand\n",
+    )
+    .expect("native service with marker loads");
+}
+
+#[test]
+fn unknown_activation_value_in_a_native_service_fails_the_load() {
+    let err = evaluate_artifact(
+        "rotate.service",
+        QuadletType::Service,
+        "[Service]\nExecStart=/usr/bin/true\n\n[X-CoreOps]\nActivation=lazy\n",
+    )
+    .expect_err("must fail");
+    assert!(
+        err.contains("unsupported X-CoreOps Activation value in rotate.service: lazy"),
+        "{err}"
+    );
+}
+
+#[test]
+fn activation_marker_on_a_native_template_service_loads() {
+    evaluate_artifact(
+        "backup@.service",
+        QuadletType::Service,
+        "[Service]\nType=oneshot\nExecStart=/usr/bin/true %i\n\n[X-CoreOps]\nActivation=on-demand\n",
+    )
+    .expect("native template with marker loads");
 }
 
 #[test]
