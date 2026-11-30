@@ -1,0 +1,13 @@
+[Unit]
+Description=Verification on-demand job started by ticker.timer
+
+[Container]
+Image=docker.io/library/caddy:2.10.2-alpine
+ContainerName=ticker
+Exec=true
+
+[Service]
+Type=oneshot
+
+[X-CoreOps]
+Activation=on-demand

@@ -1,0 +1,109 @@
+scenario_id: accepted-native-unit-dropin-removal
+title: Removing a managed native unit deletes only its file and keeps the operator's drop-in directory
+description: A managed `ticker.timer` drives an on-demand `ticker.container`. After the first apply, the operator adds `/etc/systemd/system/ticker.timer.d/10-local.conf`. The next revision removes the timer. core-ops deletes `ticker.timer` and converges, and the drop-in directory and its file stay in place.
+scenario_classes:
+  - regression_detection
+source: accepted
+behavioral_claim: 'Removing a native unit from the systemd unit directory deletes exactly `<unit>`, not every entry starting with `<unit>.`, so an operator drop-in directory `<unit>.d/` next to it neither aborts apply nor is deleted. The removal apply converges, `ticker.timer` is gone and inactive, and `ticker.timer.d/10-local.conf` is still there.'
+rationale: Permanent regression guard for the removal fix in the native-service-units change (quadlet-artifacts native unit placement). Before it, removal matched every entry in the unit directory starting with `ticker.timer.`, called `remove_file` on the `ticker.timer.d/` directory and aborted apply, so removing a managed timer, target or path whose operator kept a drop-in failed the run. A core-ops built from 4.0.0 fails `apply-v2-converged` with `apply io error: Is a directory (os error 21)`; its unit file may already be gone by then, so the converged outcome is the key assertion. cargo test covers the apply step against a temporary directory; this proves it on a real systemd host.
+environment:
+  profile: single-blessed-vm
+fixtures:
+  repo_fixture: tests/fixtures/verification/repos/native-dropin-removal-history
+  revision_under_test: dropin-v2
+  repository_evolution:
+    history_fixture: tests/fixtures/verification/repos/native-dropin-removal-history
+    revisions:
+      - dropin-v1
+      - dropin-v2
+    states:
+      - valid
+      - valid
+    transition_expectations:
+      - the first apply converges with ticker.timer active
+      - after the operator adds a drop-in, removing ticker.timer converges and keeps the drop-in
+steps:
+  - step_id: boot
+    step_type: boot
+    target: guest
+
+  - step_id: init-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: dropin-v1
+  - step_id: apply-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: v1-state
+    step_type: guest_command
+    target: guest
+    command: 'systemctl is-active ticker.timer && test -f /etc/systemd/system/ticker.timer'
+
+  # The operator keeps a drop-in next to the managed timer.
+  - step_id: add-drop-in
+    step_type: guest_command
+    target: guest
+    command: 'sudo mkdir -p /etc/systemd/system/ticker.timer.d && printf "[Timer]\nRandomizedDelaySec=1m\n" | sudo tee /etc/systemd/system/ticker.timer.d/10-local.conf && sudo systemctl daemon-reload'
+
+  - step_id: init-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: dropin-v2
+      force: true
+  - step_id: apply-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: v2-state
+    step_type: guest_command
+    target: guest
+    command: 'ls -la /etc/systemd/system/ticker.timer.d/; test ! -e /etc/systemd/system/ticker.timer && test -f /etc/systemd/system/ticker.timer.d/10-local.conf && test "$(systemctl is-active ticker.timer)" = inactive'
+assertions:
+  - assertion_id: init-v1-succeeded
+    assertion_type: step_exit_code_is
+    target: init-v1
+    expected_state: "0"
+    failure_message: Init of dropin-v1 did not exit successfully.
+  - assertion_id: apply-v1-converged
+    assertion_type: step_stdout_contains
+    target: apply-v1
+    expected_state: "Outcome: converged"
+    failure_message: The first apply did not converge.
+  - assertion_id: v1-state
+    assertion_type: step_exit_code_is
+    target: v1-state
+    expected_state: "0"
+    failure_message: ticker.timer was not written or not active after the first apply.
+  - assertion_id: add-drop-in-succeeded
+    assertion_type: step_exit_code_is
+    target: add-drop-in
+    expected_state: "0"
+    failure_message: Creating the operator drop-in for ticker.timer failed.
+  - assertion_id: init-v2-succeeded
+    assertion_type: step_exit_code_is
+    target: init-v2
+    expected_state: "0"
+    failure_message: Init of dropin-v2 did not exit successfully.
+  - assertion_id: apply-v2-converged
+    assertion_type: step_stdout_contains
+    target: apply-v2
+    expected_state: "Outcome: converged"
+    failure_message: Removing ticker.timer did not converge; removal may have tried to delete the ticker.timer.d/ directory.
+  - assertion_id: v2-state
+    assertion_type: step_exit_code_is
+    target: v2-state
+    expected_state: "0"
+    failure_message: After removal, ticker.timer's unit file survived, its operator drop-in was deleted, or the timer was still active.
