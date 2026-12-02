@@ -118,6 +118,7 @@ fn degraded_mount_failure_is_deterministic() {
         template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
+        foreign: Default::default(),
     };
     let deps = ReconcileDependencies {
         restart_template_instances: false,

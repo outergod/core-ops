@@ -40,6 +40,7 @@ fn observed_state() -> ObservedState {
         template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
+        foreign: Default::default(),
     }
 }
 

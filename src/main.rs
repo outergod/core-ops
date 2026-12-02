@@ -50,6 +50,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
             let json = args.json;
             let verbose = args.verbose;
             let restart_template_instances = args.restart_instances;
+            let adopt = args.adopt;
             set_systemd_unit_dir(&args.systemd_unit_dir);
             set_host_override(&args.host);
 
@@ -64,6 +65,10 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                 let repo_path = source.repo_path.clone();
                 let requested_repository = source.requested_repository.clone();
                 let requested_ref = source.requested_ref.clone();
+                let ownership = observed::QuadletOwnership {
+                    baseline: None,
+                    adopt,
+                };
                 let deps = ReconcileDependencies {
                     load_desired: &|| {
                         repo::load_desired_state_from_path(
@@ -74,8 +79,13 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                         .map_err(map_stateless_layout_error)
                     },
                     read_observed: &|desired| {
-                        observed::read_observed_state(&quadlet_dir, Some(desired), None)
-                            .map_err(map_plan_error)
+                        observed::read_observed_state_with_ownership(
+                            &quadlet_dir,
+                            Some(desired),
+                            None,
+                            &ownership,
+                        )
+                        .map_err(map_plan_error)
                     },
                     apply_plan: &|_, _| Ok(()),
                     restart_template_instances,
@@ -98,14 +108,20 @@ fn run(cli: Cli) -> Result<(), CoreError> {
             }
 
             let (repo_source, rev) = resolve_repo_from_state(None)?;
+            let ownership = plan_cmd::initd_quadlet_ownership(adopt)?;
 
             let deps = ReconcileDependencies {
                 load_desired: &|| {
                     repo::load_desired_state(&repo_source, &rev).map_err(map_plan_error)
                 },
                 read_observed: &|desired| {
-                    observed::read_observed_state(&quadlet_dir, Some(desired), None)
-                        .map_err(map_plan_error)
+                    observed::read_observed_state_with_ownership(
+                        &quadlet_dir,
+                        Some(desired),
+                        None,
+                        &ownership,
+                    )
+                    .map_err(map_plan_error)
                 },
                 apply_plan: &|_, _| Ok(()),
                 restart_template_instances,
@@ -137,6 +153,7 @@ fn run(cli: Cli) -> Result<(), CoreError> {
             let verbose = args.verbose;
             let no_reload = args.no_reload;
             let restart_template_instances = args.restart_instances;
+            let adopt = args.adopt;
             set_systemd_unit_dir(&args.systemd_unit_dir);
             set_host_override(&args.host);
 
@@ -192,7 +209,8 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                 } else {
                     let (repo_source, rev) = resolve_from_state(state_file.clone())?;
                     apply_cmd::ApplyTarget::initd(repo_source, rev, state_file.clone())
-                };
+                }
+                .with_adopt(adopt);
 
                 if json {
                     apply_cmd::apply_with_report(
@@ -311,10 +329,10 @@ fn run(cli: Cli) -> Result<(), CoreError> {
                     .map(|value| value.to_string_lossy().into_owned())
                     .as_deref(),
             )?;
-            let quadlet_dir = args
-                .quadlet_dir
-                .or_else(|| std::env::var_os("CORE_OPS_QUADLET_DIR").map(PathBuf::from))
-                .unwrap_or_else(|| PathBuf::from("/etc/containers/systemd"));
+            let quadlet_dir = agent_cmd::resolve_quadlet_dir(
+                args.quadlet_dir,
+                std::env::var_os("CORE_OPS_QUADLET_DIR"),
+            );
             if let Some(systemd_unit_dir) = args
                 .systemd_unit_dir
                 .or_else(|| std::env::var_os(SYSTEMD_UNIT_DIR_ENV).map(PathBuf::from))
@@ -407,13 +425,21 @@ fn run(cli: Cli) -> Result<(), CoreError> {
 
             let (repo_source, revision) =
                 explain_cmd::resolve_explain_target()?;
+            // Same ownership as `plan`, so a file the baseline lets apply
+            // adopt is not explained as blocked.
+            let ownership = plan_cmd::initd_quadlet_ownership(false)?;
             let deps = ReconcileDependencies {
                 load_desired: &|| {
                     repo::load_desired_state(&repo_source, &revision).map_err(map_plan_error)
                 },
                 read_observed: &|desired| {
-                    observed::read_observed_state(&args.quadlet_dir, Some(desired), None)
-                        .map_err(map_plan_error)
+                    observed::read_observed_state_with_ownership(
+                        &args.quadlet_dir,
+                        Some(desired),
+                        None,
+                        &ownership,
+                    )
+                    .map_err(map_plan_error)
                 },
                 apply_plan: &|_, _| Ok(()),
                 restart_template_instances: false,

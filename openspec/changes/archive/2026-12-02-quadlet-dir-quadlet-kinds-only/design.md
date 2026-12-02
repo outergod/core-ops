@@ -21,8 +21,9 @@ Native unit files in the Quadlet directory are skipped with `native unit in quad
 - *Alternative*: skip them silently. Rejected: a misplaced file the operator may have meant to deploy deserves a log line.
 
 ### D2. Duplicate observed unit names fail planning
-Before indexing, observed workloads are checked for duplicate runtime unit names. A duplicate fails planning with `duplicate observed unit: <unit>: <path> and <path>`, a plan-class error, before any side effect.
+Before indexing, workloads observed in the Quadlet directory are checked for duplicate runtime unit names. A duplicate fails planning with `duplicate observed unit: <unit>: <path> and <path>`, a plan-class error, before any side effect.
 - *Alternative*: prefer the top-level file, mirroring the Quadlet generator's precedence. Rejected: the precedence between subdirectories is not documented. Guessing it would make the plan describe a different file than the one systemd runs.
+- *Alternative*: also compare against native units in the systemd unit directory. Rejected: a native `app.service` replacing a leftover `app.container` is a migration. The diff keys these by file name, so they do not collide, and the plan already removes the container.
 
 ## Risks / Trade-offs
 

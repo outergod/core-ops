@@ -165,8 +165,8 @@ pub struct PlanArgs {
     /// /var/lib/core-ops/. Honors --audit-dir when explicitly set.
     #[arg(long, value_name = "PATH", requires = "host")]
     pub source_repo: Option<PathBuf>,
-    /// System-level Quadlet directory.
-    #[arg(long, default_value = "/etc/containers/systemd")]
+    /// Managed Quadlet root, below the Quadlet generator's directory.
+    #[arg(long, default_value = crate::io::quadlet::DEFAULT_QUADLET_DIR)]
     pub quadlet_dir: PathBuf,
     /// Systemd unit directory (defaults to /etc/systemd/system).
     #[arg(long)]
@@ -184,6 +184,10 @@ pub struct PlanArgs {
     /// `apply --restart-instances` would do.
     #[arg(long)]
     pub restart_instances: bool,
+    /// Take over top-level Quadlet files that shadow desired artifacts,
+    /// even when no earlier core-ops release wrote them.
+    #[arg(long)]
+    pub adopt: bool,
 }
 
 #[derive(Args, Debug)]
@@ -200,8 +204,8 @@ pub struct ApplyArgs {
     /// omit --source-repo on subsequent invocations.
     #[arg(long, value_name = "PATH", requires = "host")]
     pub source_repo: Option<PathBuf>,
-    /// System-level Quadlet directory.
-    #[arg(long, default_value = "/etc/containers/systemd")]
+    /// Managed Quadlet root, below the Quadlet generator's directory.
+    #[arg(long, default_value = crate::io::quadlet::DEFAULT_QUADLET_DIR)]
     pub quadlet_dir: PathBuf,
     /// Systemd unit directory (defaults to /etc/systemd/system).
     #[arg(long)]
@@ -225,6 +229,10 @@ pub struct ApplyArgs {
     /// it, running instances keep the old definition until their next start.
     #[arg(long)]
     pub restart_instances: bool,
+    /// Take over top-level Quadlet files that shadow desired artifacts,
+    /// even when no earlier core-ops release wrote them.
+    #[arg(long)]
+    pub adopt: bool,
     /// Roll back to a previously retained successful revision.
     #[arg(long)]
     pub rollback_to: Option<String>,
@@ -325,8 +333,8 @@ pub struct ExplainArgs {
     /// --source-repo on subsequent invocations.
     #[arg(long, value_name = "PATH", requires = "host")]
     pub source_repo: Option<PathBuf>,
-    /// System-level Quadlet directory.
-    #[arg(long, default_value = "/etc/containers/systemd")]
+    /// Managed Quadlet root, below the Quadlet generator's directory.
+    #[arg(long, default_value = crate::io::quadlet::DEFAULT_QUADLET_DIR)]
     pub quadlet_dir: PathBuf,
     /// Systemd unit directory (defaults to /etc/systemd/system).
     #[arg(long)]
@@ -534,6 +542,28 @@ mod tests {
                 || err.to_string().contains("unexpected"),
             "expected unexpected-argument error: {err}"
         );
+    }
+
+    #[test]
+    fn quadlet_dir_defaults_to_managed_root() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).expect("parses");
+        let root = std::path::Path::new("/etc/containers/systemd/core-ops");
+        match parse(&["core-ops", "plan"]).command {
+            Commands::Plan(args) => assert_eq!(args.quadlet_dir, root),
+            _ => panic!("expected Plan subcommand"),
+        }
+        match parse(&["core-ops", "apply"]).command {
+            Commands::Apply(args) => assert_eq!(args.quadlet_dir, root),
+            _ => panic!("expected Apply subcommand"),
+        }
+        match parse(&["core-ops", "explain", "alpha.container"]).command {
+            Commands::Explain(args) => assert_eq!(args.quadlet_dir, root),
+            _ => panic!("expected Explain subcommand"),
+        }
+        match parse(&["core-ops", "agent"]).command {
+            Commands::Agent(args) => assert_eq!(args.quadlet_dir, None),
+            _ => panic!("expected Agent subcommand"),
+        }
     }
 
     #[test]

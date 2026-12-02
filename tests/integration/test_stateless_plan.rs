@@ -48,8 +48,12 @@ fn run_plan(source: &Path, host: &str, quadlet_dir: &Path) -> std::process::Outp
         .expect("invoke core-ops")
 }
 
+/// A managed Quadlet root below a private generator directory, so the
+/// interference scan of its parent stays within this test.
 fn quadlet_dir() -> PathBuf {
-    tempfile::TempDir::new().expect("tempdir").keep()
+    let root = tempfile::TempDir::new().expect("tempdir").keep().join("core-ops");
+    std::fs::create_dir_all(&root).expect("quadlet dir");
+    root
 }
 
 #[test]
@@ -368,4 +372,60 @@ fn stateless_plan_rejects_artifacts_sharing_a_runtime_unit() {
         ),
         "stderr: {stderr}"
     );
+}
+
+// ---- quadlet-artifacts/Missing Quadlet directory fails ----
+
+#[test]
+fn stateless_plan_treats_absent_quadlet_dir_as_empty() {
+    let source = tempfile::TempDir::new().expect("tempdir");
+    write_minimal_layout(source.path());
+    let generator = tempfile::TempDir::new().expect("tempdir");
+    let managed_root = generator.path().join("core-ops");
+
+    let output = coreops()
+        .arg("plan")
+        .arg("--source-repo")
+        .arg(source.path())
+        .arg("--host")
+        .arg("example")
+        .arg("--quadlet-dir")
+        .arg(&managed_root)
+        .arg("--json")
+        .output()
+        .expect("invoke core-ops");
+
+    assert!(output.status.success(), "plan failed: {output:?}");
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("plan JSON on stdout");
+    let entry = parsed["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find(|entry| entry["object"]["name"] == "alpha.container")
+        .expect("alpha.container entry");
+    assert_eq!(entry["action"], "create");
+    assert!(!managed_root.exists(), "plan must not create the managed root");
+}
+
+#[test]
+fn stateless_plan_fails_when_generator_dir_is_absent() {
+    let source = tempfile::TempDir::new().expect("tempdir");
+    write_minimal_layout(source.path());
+    let scratch = tempfile::TempDir::new().expect("tempdir");
+    let generator = scratch.path().join("nonexistent");
+
+    let output = run_plan(source.path(), "example", &generator.join("core-ops"));
+
+    assert!(!output.status.success(), "plan succeeded: {output:?}");
+    // miette wraps long messages with `│` gutters; compare without them.
+    let squash = |value: &str| -> String {
+        value
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '│')
+            .collect()
+    };
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let expected = format!("missing quadlet dir: {}", generator.display());
+    assert!(squash(&stderr).contains(&squash(&expected)), "stderr: {stderr}");
 }

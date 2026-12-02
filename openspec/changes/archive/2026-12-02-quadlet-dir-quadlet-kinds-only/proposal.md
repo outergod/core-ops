@@ -9,7 +9,7 @@ Field report: a host had stray copies of `http.socket` and `https.socket` in its
 ## What Changes
 
 - The Quadlet directory scan observes only Quadlet inputs: `.container`, `.volume`, `.network` and `.pod`. Native unit files found there are skipped with the warning `native unit in quadlet directory: <file>`, the same way `.service` files are skipped today. core-ops never removes them.
-- Planning fails with `duplicate observed unit: <unit>: <path> and <path>` when two observed files map to the same runtime unit name, for example the same `.container` file name in two subdirectories of the Quadlet directory. Before, one of them was dropped silently.
+- Planning fails with `duplicate observed unit: <unit>: <path> and <path>` when two files in the Quadlet directory map to the same runtime unit name, for example the same `.container` file name in two subdirectories. Before, one of them was dropped silently. Files in the systemd unit directory are not compared, so replacing a container with a native service of the same unit name still plans.
 - Hosts that relied on core-ops removing a native unit file from the Quadlet directory must delete it by hand. core-ops never wrote native units there (quadlet-artifacts/Native unit placement), so only foreign files are affected.
 
 ## Capabilities
@@ -31,4 +31,4 @@ None.
 ## Release
 
 - Intent: patch
-- Note: Native unit files (`.socket`, `.timer` and others) in the Quadlet directory are no longer read as managed state, so they can no longer shadow the real unit of the same name; two observed files with the same unit name now fail planning.
+- Note: Native unit files (`.socket`, `.timer` and others) in the Quadlet directory are no longer read as managed state, so they can no longer shadow the real unit of the same name; two Quadlet files with the same unit name now fail planning.

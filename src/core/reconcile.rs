@@ -326,6 +326,12 @@ fn augment_plan_with_recovery_actions(
         .workloads
         .iter()
         .filter(|workload| workload_supports_runtime_recovery(workload, &on_demand))
+        .filter(|workload| {
+            !observed
+                .foreign
+                .blocked
+                .contains_key(&workload.systemd_unit_name)
+        })
         .map(|workload| workload.systemd_unit_name.as_str())
         .collect::<std::collections::BTreeSet<_>>();
 

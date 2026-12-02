@@ -5,7 +5,8 @@ use std::process::Command;
 use crate::core::evaluate::dependency_refs_for_workload_state;
 use crate::core::types::{
     DesiredState, EnabledState, ManagedObjectKind, NormalizedManagedObject, NormalizedSnapshot,
-    ObservedState, ObservedUnit, QuadletType, RestartPolicy, RuntimeVerificationSignal,
+    ForeignQuadlets, ObservedState, ObservedUnit, QuadletType, RestartPolicy,
+    RuntimeVerificationSignal,
     UnitActiveState, Workload,
 };
 use crate::core::verify::{effective_socket_target_service, socket_accepts_connections};
@@ -15,7 +16,8 @@ use crate::core::unit::{
     template_unit_parts,
 };
 use crate::io::quadlet::{
-    normalize_socket_contents, parse_quadlet_name, read_quadlet_dir, QuadletError,
+    missing_quadlet_dir_parent, normalize_socket_contents, parse_quadlet_name,
+    read_quadlet_dir_entries, QuadletError,
     SOCKET_MANAGED_MARKER,
 };
 use crate::io::systemd::systemd_unit_dir;
@@ -24,6 +26,11 @@ use crate::io::systemd::systemd_unit_dir;
 pub enum ObservedError {
     MissingQuadletDir(PathBuf),
     SystemdQueryFailed(String),
+    DuplicateUnit {
+        unit: String,
+        first: PathBuf,
+        second: PathBuf,
+    },
     Quadlet(QuadletError),
     Io(std::io::Error),
 }
@@ -47,6 +54,17 @@ impl std::fmt::Display for ObservedError {
                 write!(f, "missing quadlet dir: {}", path.display())
             }
             ObservedError::SystemdQueryFailed(msg) => write!(f, "systemd query failed: {}", msg),
+            ObservedError::DuplicateUnit {
+                unit,
+                first,
+                second,
+            } => write!(
+                f,
+                "duplicate observed unit: {}: {} and {}",
+                unit,
+                first.display(),
+                second.display()
+            ),
             ObservedError::Quadlet(err) => write!(f, "observed state error: {}", err),
             ObservedError::Io(err) => write!(f, "observed state io error: {}", err),
         }
@@ -60,11 +78,33 @@ pub fn read_observed_state(
     desired: Option<&DesiredState>,
     observed_revision_id: Option<String>,
 ) -> Result<ObservedState, ObservedError> {
-    if !quadlet_dir.exists() {
-        return Err(ObservedError::MissingQuadletDir(quadlet_dir.to_path_buf()));
+    read_observed_state_with_ownership(
+        quadlet_dir,
+        desired,
+        observed_revision_id,
+        &QuadletOwnership::default(),
+    )
+}
+
+/// What decides whether a top-level file is core-ops's own: the object ids
+/// of the last-applied baseline (`None` without one) and `--adopt`.
+#[derive(Clone, Debug, Default)]
+pub struct QuadletOwnership {
+    pub baseline: Option<std::collections::BTreeSet<String>>,
+    pub adopt: bool,
+}
+
+pub fn read_observed_state_with_ownership(
+    quadlet_dir: &Path,
+    desired: Option<&DesiredState>,
+    observed_revision_id: Option<String>,
+    ownership: &QuadletOwnership,
+) -> Result<ObservedState, ObservedError> {
+    if let Some(parent) = missing_quadlet_dir_parent(quadlet_dir) {
+        return Err(ObservedError::MissingQuadletDir(parent));
     }
 
-    let mut workloads: Vec<Workload> = read_quadlet_dir(quadlet_dir)?;
+    let quadlet_entries = read_quadlet_dir_entries(quadlet_dir)?;
     let socket_dir = systemd_unit_dir();
     let socket_units = read_socket_units(&socket_dir)?;
     let native_mount_units = desired
@@ -75,6 +115,11 @@ pub fn read_observed_state(
         .map(|desired| read_native_passive_units(&socket_dir, desired))
         .transpose()?
         .unwrap_or_default();
+    ensure_unique_runtime_units(&quadlet_entries)?;
+    let mut workloads: Vec<Workload> = quadlet_entries
+        .into_iter()
+        .map(|(_, workload)| workload)
+        .collect();
     let allowed_socket_dropins = desired.map(desired_socket_dropins).unwrap_or_default();
     let socket_dropins = read_socket_dropins(&socket_dir, &socket_units, &allowed_socket_dropins)?;
     workloads.extend(socket_units);
@@ -83,6 +128,16 @@ pub fn read_observed_state(
     workloads.extend(socket_dropins);
     if let Some(desired) = desired {
         workloads.extend(read_config_files(&desired.managed_config_roots)?);
+    }
+    let mut foreign = ForeignQuadlets::default();
+    if let Some(desired) = desired {
+        foreign = resolve_foreign_quadlets(
+            &mut workloads,
+            quadlet_dir,
+            desired,
+            ownership.baseline.as_ref(),
+            ownership.adopt,
+        )?;
     }
     let systemd = systemctl_available();
     let units = read_systemd_units(&workloads, desired, systemd)?;
@@ -99,7 +154,239 @@ pub fn read_observed_state(
         template_instances,
         last_reconcile_id: None,
         host_info: None,
+        foreign,
     })
+}
+
+/// Two Quadlet files with the same runtime unit (the same file name in two
+/// subdirectories, or `data.volume` next to `data-volume.container`) would
+/// leave the diff, which indexes by unit, describing only one of them
+/// (quadlet-artifacts/Observed unit names are unique). Files in the systemd
+/// unit directory are not compared, so a native unit replacing a leftover
+/// Quadlet file of the same runtime unit still plans as a migration.
+fn ensure_unique_runtime_units(entries: &[(PathBuf, Workload)]) -> Result<(), ObservedError> {
+    let mut seen: BTreeMap<String, &PathBuf> = BTreeMap::new();
+    for (path, workload) in entries {
+        let unit = systemd_unit_for_quadlet_file(&workload.systemd_unit_name);
+        if let Some(previous) = seen.insert(unit.clone(), path) {
+            let (first, second) = if previous <= path {
+                (previous, path)
+            } else {
+                (path, previous)
+            };
+            return Err(ObservedError::DuplicateUnit {
+                unit,
+                first: first.clone(),
+                second: second.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+const GENERATOR_ETC_DIR: &str = "/etc/containers/systemd";
+const GENERATOR_RUN_DIR: &str = "/run/containers/systemd";
+const GENERATOR_USR_DIR: &str = "/usr/share/containers/systemd";
+
+/// Files and drop-in directories outside the Quadlet directory that change
+/// what a desired Quadlet artifact runs (quadlet-artifacts/Quadlet
+/// interference scan). Keys are artifact file names such as
+/// `alpha.container`; paths are sorted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QuadletInterference {
+    pub shadowing: BTreeMap<String, Vec<PathBuf>>,
+    pub dropins: BTreeMap<String, Vec<PathBuf>>,
+}
+
+/// The generator search paths to scan: the Quadlet directory's parent, plus
+/// `/run` and `/usr/share` only when that parent is the real generator
+/// directory, so tests pointing `--quadlet-dir` at a temporary directory stay
+/// hermetic.
+pub fn interference_scan_roots(quadlet_dir: &Path) -> Vec<PathBuf> {
+    let Some(parent) = quadlet_dir
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    else {
+        return Vec::new();
+    };
+    let mut roots = vec![parent.to_path_buf()];
+    if parent == Path::new(GENERATOR_ETC_DIR) {
+        roots.insert(0, PathBuf::from(GENERATOR_RUN_DIR));
+        roots.push(PathBuf::from(GENERATOR_USR_DIR));
+    }
+    roots
+}
+
+/// Read-only scan of `roots` for shadowing files and foreign drop-in
+/// directories of the `desired` Quadlet artifact file names. Skips
+/// `quadlet_dir` itself, dot-directories and each root's `users/`.
+pub fn scan_quadlet_interference(
+    roots: &[PathBuf],
+    quadlet_dir: &Path,
+    desired: &std::collections::BTreeSet<String>,
+) -> Result<QuadletInterference, ObservedError> {
+    let mut found = QuadletInterference::default();
+    for root in roots {
+        if root.is_dir() {
+            scan_interference_dir(root, true, quadlet_dir, desired, &mut found)?;
+        }
+    }
+    for paths in found
+        .shadowing
+        .values_mut()
+        .chain(found.dropins.values_mut())
+    {
+        paths.sort();
+    }
+    Ok(found)
+}
+
+fn scan_interference_dir(
+    dir: &Path,
+    is_root: bool,
+    quadlet_dir: &Path,
+    desired: &std::collections::BTreeSet<String>,
+    found: &mut QuadletInterference,
+) -> Result<(), ObservedError> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if entry.file_type()?.is_dir() {
+            if name.starts_with('.') || (is_root && name == "users") || path == quadlet_dir {
+                continue;
+            }
+            if let Some(artifact) = name.strip_suffix(".d") {
+                if desired.contains(artifact) {
+                    found
+                        .dropins
+                        .entry(artifact.to_string())
+                        .or_default()
+                        .push(path.clone());
+                }
+            }
+            scan_interference_dir(&path, false, quadlet_dir, desired, found)?;
+        } else if desired.contains(name) {
+            found
+                .shadowing
+                .entry(name.to_string())
+                .or_default()
+                .push(path);
+        }
+    }
+    Ok(())
+}
+
+/// Resolves files outside the Quadlet directory against desired state and
+/// records the outcome in `observed.foreign` (quadlet-artifacts/Shadowed
+/// artifacts are blocked, Foreign drop-ins are reported, Adoption of
+/// top-level files, Leftovers of earlier releases).
+///
+/// `baseline` holds the object ids of the last-applied snapshot, `None`
+/// without one. An adopted or leftover top-level file is observed in place of
+/// the managed copy, so the diff compares desired state with what the
+/// generator actually loads.
+fn resolve_foreign_quadlets(
+    workloads: &mut Vec<Workload>,
+    quadlet_dir: &Path,
+    desired: &DesiredState,
+    baseline: Option<&std::collections::BTreeSet<String>>,
+    adopt: bool,
+) -> Result<ForeignQuadlets, ObservedError> {
+    let mut foreign = ForeignQuadlets::default();
+    // Recorded paths become plan targets that apply resolves on the host, so
+    // they must not depend on the working directory.
+    let absolute;
+    let quadlet_dir = if quadlet_dir.is_absolute() {
+        quadlet_dir
+    } else {
+        absolute = std::env::current_dir()?.join(quadlet_dir);
+        absolute.as_path()
+    };
+    let Some(top_level) = quadlet_dir.parent() else {
+        return Ok(foreign);
+    };
+    let desired_names: std::collections::BTreeSet<String> = desired
+        .workloads
+        .iter()
+        .filter(|workload| crate::io::quadlet::is_quadlet_input(&workload.quadlet_type))
+        .map(|workload| workload.systemd_unit_name.clone())
+        .collect();
+    let in_baseline = |name: &str| baseline.is_some_and(|names| names.contains(name));
+    let scan = scan_quadlet_interference(
+        &interference_scan_roots(quadlet_dir),
+        quadlet_dir,
+        &desired_names,
+    )?;
+
+    for (name, paths) in &scan.shadowing {
+        let top_level_file = paths
+            .iter()
+            .find(|path| path.parent() == Some(top_level) && paths.len() == 1);
+        match top_level_file {
+            Some(path) if adopt || in_baseline(name) => {
+                let workload = crate::io::quadlet::load_quadlet_file(path)?;
+                workloads.retain(|observed| &observed.systemd_unit_name != name);
+                workloads.push(workload);
+                foreign
+                    .adopted
+                    .insert(name.clone(), path.display().to_string());
+            }
+            Some(path) => {
+                foreign.blocked.insert(
+                    name.clone(),
+                    format!("shadowed by {}; rerun with --adopt", path.display()),
+                );
+            }
+            None => {
+                // A file outside the top level is never adoptable; name it.
+                let path = paths
+                    .iter()
+                    .find(|path| path.parent() != Some(top_level))
+                    .unwrap_or(&paths[0]);
+                foreign
+                    .blocked
+                    .insert(name.clone(), format!("shadowed by {}", path.display()));
+            }
+        }
+    }
+    for (name, paths) in &scan.dropins {
+        foreign.dropins.insert(
+            name.clone(),
+            paths
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect(),
+        );
+    }
+
+    if baseline.is_some() && top_level.is_dir() {
+        for entry in std::fs::read_dir(top_level)? {
+            let path = entry?.path();
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let is_input = parse_quadlet_name(name)
+                .is_ok_and(|(_, kind)| crate::io::quadlet::is_quadlet_input(&kind));
+            if !path.is_file()
+                || !is_input
+                || desired_names.contains(name)
+                || !in_baseline(name)
+                || workloads
+                    .iter()
+                    .any(|observed| observed.systemd_unit_name == name)
+            {
+                continue;
+            }
+            workloads.push(crate::io::quadlet::load_quadlet_file(&path)?);
+            foreign
+                .leftovers
+                .insert(name.to_string(), path.display().to_string());
+        }
+    }
+    Ok(foreign)
 }
 
 pub fn build_observed_snapshot(
@@ -878,6 +1165,8 @@ mod tests {
         Boundaries, BoundaryScope, DesiredState, EnabledState, Invariant, QuadletType,
         RestartPolicy,
     };
+    use super::{interference_scan_roots, scan_quadlet_interference};
+    use std::path::{Path, PathBuf};
 
     fn workload(unit_name: &str, kind: QuadletType) -> Workload {
         Workload {
@@ -906,6 +1195,64 @@ mod tests {
                 scopes: vec![BoundaryScope::QuadletSystemd],
             },
         }
+    }
+
+    // ---- quadlet-artifacts/Quadlet interference scan ----
+
+    #[test]
+    fn interference_scan_finds_shadowing_files_and_dropins_only() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let base = root.path();
+        let managed = base.join("core-ops");
+        for dir in ["core-ops", "other-tool", "users", ".hidden", "alpha.container.d"] {
+            std::fs::create_dir_all(base.join(dir)).expect("mkdir");
+        }
+        for file in [
+            "alpha.container",
+            "other-tool/alpha.container",
+            "users/alpha.container",
+            ".hidden/alpha.container",
+            "core-ops/alpha.container",
+            "alpha.container.d/override.conf",
+            "guest.container",
+        ] {
+            std::fs::write(base.join(file), "[Container]\n").expect("write");
+        }
+        let desired: std::collections::BTreeSet<String> =
+            ["alpha.container".to_string()].into_iter().collect();
+
+        let found =
+            scan_quadlet_interference(&[base.to_path_buf()], &managed, &desired).expect("scan");
+
+        assert_eq!(
+            found.shadowing.get("alpha.container"),
+            Some(&vec![
+                base.join("alpha.container"),
+                base.join("other-tool/alpha.container"),
+            ])
+        );
+        assert_eq!(found.shadowing.len(), 1, "{found:?}");
+        assert_eq!(
+            found.dropins.get("alpha.container"),
+            Some(&vec![base.join("alpha.container.d")])
+        );
+        assert_eq!(found.dropins.len(), 1, "{found:?}");
+    }
+
+    #[test]
+    fn interference_scan_stays_within_test_directories() {
+        assert_eq!(
+            interference_scan_roots(Path::new("/tmp/t/core-ops")),
+            vec![PathBuf::from("/tmp/t")]
+        );
+        assert_eq!(
+            interference_scan_roots(Path::new("/etc/containers/systemd/core-ops")),
+            vec![
+                PathBuf::from("/run/containers/systemd"),
+                PathBuf::from("/etc/containers/systemd"),
+                PathBuf::from("/usr/share/containers/systemd"),
+            ]
+        );
     }
 
     #[test]

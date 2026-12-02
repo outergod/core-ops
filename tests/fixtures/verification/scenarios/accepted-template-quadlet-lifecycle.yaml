@@ -56,7 +56,7 @@ steps:
   - step_id: v1-host-state
     step_type: guest_command
     target: guest
-    command: 'systemctl is-active site-fetch.service && test -e /etc/containers/systemd/site-build@.container && test -e /etc/containers/systemd/cache@.volume && test -z "$(systemctl list-units --all --plain --no-legend "site-build@*" "cache-volume@*")"'
+    command: 'systemctl is-active site-fetch.service && test -e /etc/containers/systemd/core-ops/site-build@.container && test -e /etc/containers/systemd/core-ops/cache@.volume && test -z "$(systemctl list-units --all --plain --no-legend "site-build@*" "cache-volume@*")"'
 
   # (b) something else starts an instance
   - step_id: start-instance
@@ -186,7 +186,7 @@ steps:
   - step_id: v5-host-state
     step_type: guest_command
     target: guest
-    command: 'state=$(systemctl is-active site-build@main.service); echo "site-build@main.service=$state"; test "$state" != active && test "$state" != activating && systemctl is-active cache-volume@main.service && sudo podman volume exists systemd-cache-main && test ! -e /etc/containers/systemd/site-build@.container && test ! -e /etc/containers/systemd/cache@.volume && systemctl is-active site-fetch.service'
+    command: 'state=$(systemctl is-active site-build@main.service); echo "site-build@main.service=$state"; test "$state" != active && test "$state" != activating && systemctl is-active cache-volume@main.service && sudo podman volume exists systemd-cache-main && test ! -e /etc/containers/systemd/core-ops/site-build@.container && test ! -e /etc/containers/systemd/core-ops/cache@.volume && systemctl is-active site-fetch.service'
   - step_id: final-plan
     step_type: guest_command
     target: guest

@@ -917,7 +917,7 @@ pub fn execute_scenario(
                         Some(step.effective_timeout.as_str()),
                     ) {
                         Ok(output) => {
-                            let status = if output.status_code == 0 {
+                            let status = if (output.status_code == 0) != step.expects_failure {
                                 VerificationStepStatus::Passed
                             } else {
                                 VerificationStepStatus::Failed
@@ -1986,7 +1986,7 @@ fn prepare_runtime_bindings(
             bindings: VerificationRuntimeBindings {
                 repo_path: scenario.fixtures.repo_fixture.clone(),
                 core_ops_binary: "core-ops".to_string(),
-                quadlet_dir: "/etc/containers/systemd".to_string(),
+                quadlet_dir: crate::io::quadlet::DEFAULT_QUADLET_DIR.to_string(),
                 systemd_unit_dir: "/etc/systemd/system".to_string(),
                 state_file: "/var/lib/core-ops/status.json".to_string(),
             },
@@ -2012,7 +2012,7 @@ fn prepare_runtime_bindings(
     let remote_binary = format!("{remote_root}/bin/core-ops");
     let remote_repo_parent = format!("{remote_root}/repo");
     let remote_repo_checkout = format!("{remote_repo_parent}/repo");
-    let remote_quadlet_dir = "/etc/containers/systemd".to_string();
+    let remote_quadlet_dir = crate::io::quadlet::DEFAULT_QUADLET_DIR.to_string();
     let remote_systemd_dir = "/etc/systemd/system".to_string();
     let remote_state = format!("{remote_root}/out/status.json");
 

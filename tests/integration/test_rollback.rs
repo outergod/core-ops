@@ -341,7 +341,7 @@ fn rollback_plan_only_executes_the_reachable_cli_helper() {
     std::fs::create_dir_all(&state_dir).expect("state dir");
     let status_path = state_dir.join("status.json");
     let deterministic_path = state_dir.join("deterministic-state.json");
-    let quadlet_dir = state_dir.join("host_quadlets");
+    let quadlet_dir = state_dir.join("host_quadlets").join("core-ops");
     std::fs::create_dir_all(&quadlet_dir).expect("host quadlets");
     write_deterministic_state(
         &deterministic_path,
@@ -512,7 +512,7 @@ fn representative_rollback_plan_and_execution_complete_within_sc003_budget() {
 
     let status_path = state_dir.join("status.json");
     let deterministic_path = state_dir.join("deterministic-state.json");
-    let quadlet_dir = state_dir.join("host_quadlets");
+    let quadlet_dir = state_dir.join("host_quadlets").join("core-ops");
     fs::create_dir_all(&quadlet_dir).expect("host quadlets");
     write_deterministic_state(
         &deterministic_path,
@@ -642,7 +642,7 @@ fn rollback_preview_reports_running_template_instances() {
     let root = temp_file("rollback_template").with_extension("");
     let repo_dir = root.join("repo");
     let state_dir = root.join("state");
-    let quadlet_dir = state_dir.join("host_quadlets");
+    let quadlet_dir = state_dir.join("host_quadlets").join("core-ops");
     fs::create_dir_all(repo_dir.join("services/build/quadlet")).expect("repo quadlet dir");
     fs::create_dir_all(repo_dir.join("hosts/kadath")).expect("hosts dir");
     fs::create_dir_all(&quadlet_dir).expect("host quadlets");

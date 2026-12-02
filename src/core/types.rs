@@ -251,6 +251,27 @@ pub struct ObservedState {
     pub template_instances: BTreeMap<String, Vec<String>>,
     pub last_reconcile_id: Option<String>,
     pub host_info: Option<HostInfo>,
+    /// Quadlet files outside the Quadlet directory that affect desired
+    /// artifacts (quadlet-artifacts/Quadlet interference scan).
+    pub foreign: ForeignQuadlets,
+}
+
+/// Outcome of the interference scan, keyed by artifact file name such as
+/// `alpha.container`. Paths are absolute host paths.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ForeignQuadlets {
+    /// Desired artifacts whose shadowing file is adopted into the Quadlet
+    /// directory (quadlet-artifacts/Adoption of top-level files).
+    pub adopted: BTreeMap<String, String>,
+    /// Desired artifacts that stay shadowed, with their `blocked` cause
+    /// (quadlet-artifacts/Shadowed artifacts are blocked).
+    pub blocked: BTreeMap<String, String>,
+    /// Foreign drop-in directories of desired artifacts
+    /// (quadlet-artifacts/Foreign drop-ins are reported).
+    pub dropins: BTreeMap<String, Vec<String>>,
+    /// Files an earlier release wrote that are no longer desired
+    /// (quadlet-artifacts/Leftovers of earlier releases).
+    pub leftovers: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -785,6 +806,10 @@ pub struct DeterministicPlannedAction {
     /// again (operator-output/Plan entry activated service).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activated_service: Option<ActivatedService>,
+    /// Operator-facing notes, such as a foreign drop-in that modifies the
+    /// artifact (quadlet-artifacts/Foreign drop-ins are reported).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

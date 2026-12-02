@@ -70,7 +70,7 @@ fn reconcile_recovers_after_reboot() {
     std::env::set_var("PATH", new_path);
     let _guard = PathGuard { previous: old_path };
 
-    let host_quadlets = temp.join("host_quadlets");
+    let host_quadlets = temp.join("host_quadlets").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("host quadlets");
 
     let deps = ReconcileDependencies {
@@ -114,7 +114,7 @@ fn apply_persists_status_snapshot_across_repeat_runs() {
     std::env::set_var(STATE_FILE_ENV, &state_file);
     let _state_guard = StateFileGuard;
 
-    let host_quadlets = temp.join("host_quadlets");
+    let host_quadlets = temp.join("host_quadlets").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("host quadlets");
 
     let first = core_ops::cli::apply::apply_with_report(

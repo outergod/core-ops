@@ -1,0 +1,111 @@
+scenario_id: accepted-quadlet-managed-root-upgrade
+title: Upgrading from 4.1.0 adopts its top-level Quadlet files into the managed root without a restart
+description: Release 4.1.0 writes `alpha.container` to the top level of `/etc/containers/systemd`. After the upgrade, the first apply moves it into the managed root `/etc/containers/systemd/core-ops/`, because the last-applied baseline shows an earlier release wrote it. The contents are unchanged, so `alpha.service` keeps running with the same main PID. A plan after that has nothing left to do.
+scenario_classes:
+  - regression_detection
+  - upgrade_transition
+source: accepted
+behavioral_claim: 'A host managed by 4.1.0 needs no operator action to move to the managed Quadlet root: the first apply after the upgrade adopts each top-level file the baseline lists, deletes it from the top level, reloads systemd and does not restart a unit whose contents are unchanged, after which the host is converged.'
+rationale: Live-host proof for quadlet-managed-root (quadlet-artifacts Adoption of top-level files, design migration plan). Only a real host shows that Podman's generator picks up the file from the subdirectory after the reload, and that a baseline persisted by the real 4.1.0 binary drives the adoption. Before this change, a 4.1.0 host upgraded to a release with the managed root default would plan a second copy of alpha.container that the top-level file shadows.
+environment:
+  profile: single-blessed-vm
+fixtures:
+  repo_fixture: tests/fixtures/verification/repos/quadlet-managed-root-history
+  revision_under_test: root-v1
+  repository_evolution:
+    history_fixture: tests/fixtures/verification/repos/quadlet-managed-root-history
+    revisions:
+      - root-v1
+    states:
+      - valid
+    transition_expectations:
+      - 4.1.0 converges root-v1 with alpha.container at the top level
+      - the upgraded binary adopts alpha.container without restarting alpha.service and converges
+steps:
+  - step_id: boot
+    step_type: boot
+    target: guest
+  - step_id: install-4-1-0
+    step_type: guest_command
+    target: guest
+    command: 'sudo curl -fsSL -o /var/tmp/core-ops-4.1.0 https://github.com/outergod/core-ops/releases/download/v4.1.0/core-ops-linux-amd64 && sudo chmod 0755 /var/tmp/core-ops-4.1.0 && /var/tmp/core-ops-4.1.0 --version'
+  - step_id: init
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: root-v1
+
+  # (a) 4.1.0 writes alpha.container to the top level and records it in the baseline
+  - step_id: apply-4-1-0
+    step_type: guest_command
+    target: guest
+    command: sudo /var/tmp/core-ops-4.1.0 apply --host test-vm
+  - step_id: before-upgrade
+    step_type: guest_command
+    target: guest
+    command: 'test -f /etc/containers/systemd/alpha.container && test ! -e /etc/containers/systemd/core-ops/alpha.container && systemctl is-active alpha.service && systemctl show -p MainPID --value alpha.service | sudo tee /var/tmp/alpha-pid'
+
+  # (b) the upgraded binary adopts the file without a restart
+  - step_id: apply-upgrade
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: json
+  - step_id: after-upgrade
+    step_type: guest_command
+    target: guest
+    command: 'pid=$(systemctl show -p MainPID --value alpha.service); echo "main-pid=$pid"; test -f /etc/containers/systemd/core-ops/alpha.container && test ! -e /etc/containers/systemd/alpha.container && systemctl is-active alpha.service && test "$pid" = "$(sudo cat /var/tmp/alpha-pid)" && systemctl show -p SourcePath --value alpha.service | grep -qx /etc/containers/systemd/core-ops/alpha.container'
+
+  # (c) nothing is left to do
+  - step_id: plan-after-upgrade
+    step_type: coreops_action
+    target: guest
+    action:
+      action: plan
+      host: test-vm
+      mode: json
+assertions:
+  - assertion_id: install-4-1-0-succeeded
+    assertion_type: step_exit_code_is
+    target: install-4-1-0
+    expected_state: "0"
+    failure_message: Downloading the 4.1.0 release binary failed.
+  - assertion_id: init-succeeded
+    assertion_type: step_exit_code_is
+    target: init
+    expected_state: "0"
+    failure_message: Init of root-v1 did not exit successfully.
+  - assertion_id: apply-4-1-0-converged
+    assertion_type: step_stdout_contains
+    target: apply-4-1-0
+    expected_state: "Outcome: converged"
+    failure_message: The 4.1.0 apply of root-v1 did not converge.
+  - assertion_id: before-upgrade
+    assertion_type: step_exit_code_is
+    target: before-upgrade
+    expected_state: "0"
+    failure_message: After the 4.1.0 apply, alpha.container was not at the top level or alpha.service was not active.
+  - assertion_id: apply-upgrade-converged
+    assertion_type: step_exit_code_is
+    target: apply-upgrade
+    expected_state: "0"
+    failure_message: The first apply after the upgrade did not converge.
+  - assertion_id: apply-upgrade-adopted
+    assertion_type: step_stdout_contains
+    target: apply-upgrade
+    expected_state: "adopted from /etc/containers/systemd/alpha.container"
+    failure_message: The first apply after the upgrade did not report the adoption of the top-level file.
+  - assertion_id: after-upgrade
+    assertion_type: step_exit_code_is
+    target: after-upgrade
+    expected_state: "0"
+    failure_message: After the upgrade apply, alpha.container was not moved into core-ops/, the generator did not load it from there, or alpha.service was restarted.
+  - assertion_id: plan-after-upgrade-unchanged
+    assertion_type: step_stdout_contains
+    target: plan-after-upgrade
+    expected_state: '"changed_count":0'
+    failure_message: A plan after the upgrade apply still reported changes.

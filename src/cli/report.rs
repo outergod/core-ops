@@ -2278,7 +2278,7 @@ pub fn build_plan_output(plan: &DeterministicReconciliationPlan) -> PlanOutputVi
                 order_index,
                 diff: build_semantic_diff(action),
                 unchanged: Some(unchanged),
-                notes: None,
+                notes: (!action.notes.is_empty()).then(|| action.notes.clone()),
                 instances: action.template_instances.clone(),
                 activated_service: action.activated_service.clone(),
             }
@@ -2809,6 +2809,10 @@ fn render_entry(
     }
     if let Some(cause) = full_cause_line(entry) {
         output.push_str(&format!("    {}\n", cause));
+        has_details = true;
+    }
+    for note in entry.notes.iter().flatten() {
+        output.push_str(&format!("    {note}\n"));
         has_details = true;
     }
     if should_render_plan_dependencies(entry, entry_by_name, verbose)
