@@ -22,7 +22,7 @@ Defines how core-ops runs unattended on a host under systemd through the `core-o
 
 #### Scenario: Defaults
 - **WHEN** `core-ops agent` runs with no flags and none of the variables set
-- **THEN** it uses `/etc/containers/systemd` as Quadlet directory, `/etc/systemd/system` as systemd unit directory, `/var/lib/core-ops/status.json` as status snapshot path and `/run/core-ops/agent.lock` as lock file, writes no audit record files, and reloads systemd after applying changes
+- **THEN** it uses `/etc/containers/systemd/core-ops` as Quadlet directory, `/etc/systemd/system` as systemd unit directory, `/var/lib/core-ops/status.json` as status snapshot path and `/run/core-ops/agent.lock` as lock file, writes no audit record files, and reloads systemd after applying changes
 
 #### Scenario: Environment override from a drop-in
 - **WHEN** a service drop-in sets `Environment=CORE_OPS_QUADLET_DIR=/srv/quadlets` and no `--quadlet-dir` flag is given

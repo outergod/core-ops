@@ -43,6 +43,9 @@ pub fn plan_with_instance_restarts(
         template_instance_dispositions(desired, observed, restart_template_instances);
 
     let mut diffs = diff_workloads(&desired.workloads, &observed.workloads);
+    // A shadowed artifact gets no action at all; the unit runs from the
+    // shadowing file (quadlet-artifacts/Shadowed artifacts are blocked).
+    diffs.retain(|diff| !observed.foreign.blocked.contains_key(&diff.name));
     order_diffs(&mut diffs);
     let mut actions = Vec::new();
     let prepared_paths = desired
@@ -143,6 +146,8 @@ pub fn plan_with_instance_restarts(
         }
     }
 
+    apply_foreign_quadlet_actions(&mut actions, &observed.foreign);
+
     // Activation guards (unit-activation/Template activation guard and
     // On-demand activation guard): whichever rule scheduled it, a template
     // unit is never started, stopped, restarted, enabled or disabled, and an
@@ -188,6 +193,73 @@ pub fn plan_with_instance_restarts(
 
     enforce_plan_boundaries(&plan)?;
     Ok(plan)
+}
+
+/// Precondition prefix naming the plan entry an action reports to when its
+/// target is a host path or runtime unit rather than the entry's own name
+/// (`reports to alpha.container`), as for adoption and leftover removal.
+pub const ENTRY_PRECONDITION: &str = "reports to ";
+
+/// Adoption and leftover removal (quadlet-artifacts/Adoption of top-level
+/// files, Leftovers of earlier releases). An adopted artifact is observed
+/// through its top-level file, so the diff already plans a rewrite and
+/// restart when contents differ; here the top-level file's deletion is added,
+/// and for equal contents the write and reload too, without a restart. A
+/// leftover's removal and stop are pointed at its top-level file and runtime
+/// unit. Any action left targeting a blocked artifact, such as a
+/// config-driven restart, is dropped.
+fn apply_foreign_quadlet_actions(
+    actions: &mut Vec<PlanAction>,
+    foreign: &crate::core::types::ForeignQuadlets,
+) {
+    let blocked_units: HashSet<String> = foreign
+        .blocked
+        .keys()
+        .map(|name| systemd_unit_for_quadlet_file(name))
+        .collect();
+    actions.retain(|action| {
+        !foreign.blocked.contains_key(&action.target) && !blocked_units.contains(&action.target)
+    });
+
+    for (name, path) in &foreign.adopted {
+        let remove = reporting_action(PlanActionType::RemoveQuadlet, path, name);
+        match actions.iter().position(|action| {
+            action.action_type == PlanActionType::WriteQuadlet && &action.target == name
+        }) {
+            Some(index) => actions.insert(index + 1, remove),
+            None => {
+                actions.push(action(PlanActionType::WriteQuadlet, name));
+                actions.push(remove);
+                actions.push(action(PlanActionType::ReloadSystemd, name));
+            }
+        }
+    }
+
+    for (name, path) in &foreign.leftovers {
+        for action in actions.iter_mut().filter(|action| &action.target == name) {
+            match action.action_type {
+                PlanActionType::RemoveQuadlet => {
+                    *action = reporting_action(PlanActionType::RemoveQuadlet, path, name);
+                }
+                PlanActionType::StopUnit => {
+                    *action = reporting_action(
+                        PlanActionType::StopUnit,
+                        &systemd_unit_for_quadlet_file(name),
+                        name,
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn reporting_action(action_type: PlanActionType, target: &str, entry: &str) -> PlanAction {
+    let mut action = action(action_type, target);
+    action
+        .preconditions
+        .push(format!("{ENTRY_PRECONDITION}{entry}"));
+    action
 }
 
 /// Precondition prefix marking a stop, start or restart of the service a
@@ -535,6 +607,42 @@ pub fn annotate_activated_services(
     }
 }
 
+/// Reasons and notes for files outside the Quadlet directory
+/// (quadlet-artifacts/Shadowed artifacts are blocked, Foreign drop-ins are
+/// reported, Adoption of top-level files, Leftovers of earlier releases).
+/// Adoption and leftover reasons are also notes, so human output shows them.
+pub fn annotate_foreign_quadlets(
+    plan: &mut DeterministicReconciliationPlan,
+    foreign: &crate::core::types::ForeignQuadlets,
+) {
+    for action in &mut plan.actions {
+        let name = action.object_id.as_str();
+        if let Some(cause) = foreign.blocked.get(name) {
+            action.classification = DeterministicActionClass::Blocked;
+            action.reason = cause.clone();
+        }
+        if let Some(path) = foreign.adopted.get(name) {
+            let adopted = format!("adopted from {path}");
+            if action.classification == DeterministicActionClass::NoOp {
+                action.classification = DeterministicActionClass::Update;
+                action.reason = adopted.clone();
+            } else {
+                action.reason = format!("{adopted}; {}", action.reason);
+            }
+            action.notes.push(adopted);
+        }
+        if foreign.leftovers.contains_key(name) {
+            action.reason = LEFTOVER_REASON.to_string();
+            action.notes.push(LEFTOVER_REASON.to_string());
+        }
+        for path in foreign.dropins.get(name).into_iter().flatten() {
+            action.notes.push(format!("modified by drop-in {path}"));
+        }
+    }
+}
+
+const LEFTOVER_REASON: &str = "left by an earlier core-ops release";
+
 /// Precondition prefix marking an action on a running template instance; the
 /// rest names the template file (`template instance of site-build@.container`).
 pub const TEMPLATE_INSTANCE_PRECONDITION: &str = "template instance of ";
@@ -801,6 +909,7 @@ pub fn plan_deterministic_reconciliation_with_runtime(
             reason,
             dependency_context,
             semantic_diff: semantic_diff(desired_object, actual_object, applied_object),
+            notes: Vec::new(),
         });
     }
 
@@ -880,6 +989,7 @@ pub fn plan_deterministic_reconciliation_with_runtime(
             reason: "actual object is outside desired snapshot".to_string(),
             dependency_context: Vec::new(),
             semantic_diff: BTreeMap::new(),
+            notes: Vec::new(),
         });
     }
 

@@ -96,7 +96,7 @@ fn reconcile_apply_completes_under_budget() {
     std::env::set_var("PATH", new_path);
     let _guard = PathGuard { previous: old_path };
 
-    let host_quadlets = temp.join("host_quadlets");
+    let host_quadlets = temp.join("host_quadlets").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("host quadlets");
 
     let deps = ReconcileDependencies {

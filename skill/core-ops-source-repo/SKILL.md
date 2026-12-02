@@ -143,8 +143,8 @@ The loader knows three payload kinds. Each maps a source path to a destination o
 
 | Source path | Target on host |
 |---|---|
-| `services/<svc>/quadlet/<unit>.<ext>` | `/etc/containers/systemd/<unit>.<ext>` |
-| `services/<svc>/quadlet/<unit>.<ext>.d/<file>.conf` | `/etc/containers/systemd/<unit>.<ext>.d/<file>.conf` |
+| `services/<svc>/quadlet/<unit>.<ext>` | `/etc/containers/systemd/core-ops/<unit>.<ext>` |
+| `services/<svc>/quadlet/<unit>.<ext>.d/<file>.conf` | merged into `/etc/containers/systemd/core-ops/<unit>.<ext>`, lex-sorted by filename |
 | `services/<svc>/systemd/<unit>.<ext>` | `/etc/systemd/system/<unit>.<ext>` |
 | `services/<svc>/systemd/<unit>.<ext>.d/<file>.conf` | `/etc/systemd/system/<unit>.<ext>.d/<file>.conf` |
 | `services/<svc>/config/<rel>` | `/etc/<config-root>/<rel>` |
@@ -160,6 +160,8 @@ The loader knows three payload kinds. Each maps a source path to a destination o
 | `systemd` | `.service`, `.socket`, `.timer`, `.target`, `.mount`, `.path` |
 
 A unit in the wrong payload-kind directory (e.g. `quadlet/foo.socket`) is rejected with a diagnostic naming the offending file and the expected payload kind. The split is structural, not stylistic — `quadlet/` is for Quadlet-generator inputs that podman-systemd compiles into runtime units; `systemd/` is for native unit files that systemd loads directly.
+
+core-ops owns only its managed Quadlet root, `/etc/containers/systemd/core-ops/`, and never touches Quadlet files outside it. A file elsewhere in the generator's search paths with the name of a desired artifact shadows it, so the artifact is `blocked` with `shadowed by <path>`. A top-level file is adopted into the managed root when an earlier core-ops release wrote it, or with `plan`/`apply --adopt`. A foreign `<unit>.<ext>.d/` drop-in directory is reported as `modified by drop-in <path>`.
 
 A native `.service` suits a host job or daemon that needs no container. core-ops activates it like a container: started on create, restarted on change, started again when found inactive, stopped on removal; a same-stem `.socket` activates it. A `<unit>.service` and a `<unit>.container` cannot both be selected, and `service.yaml` mount dependencies do not apply to it (declare `RequiresMountsFor=` yourself). Removal deletes only the unit file, so drop-ins in `/etc/systemd/system/<unit>.service.d/` stay.
 
@@ -354,7 +356,7 @@ services:
 
 Resolved destinations on the host:
 
-- `/etc/containers/systemd/whoami.container`
+- `/etc/containers/systemd/core-ops/whoami.container`
 - `/etc/whoami/whoami.toml`
 
 ### 11.b Variant config-root — `02-variant-config-root`
@@ -384,7 +386,7 @@ config-root: traefik
 
 Resolved destinations:
 
-- `/etc/containers/systemd/traefik-dnschallenge.container`
+- `/etc/containers/systemd/core-ops/traefik-dnschallenge.container`
 - `/etc/traefik/traefik.yaml` ← note: `/etc/traefik/`, NOT `/etc/traefik-dnschallenge/`
 
 This is the canonical reason `service.yaml` exists. Multiple deployment variants of the same upstream tool (e.g. `traefik-dnschallenge`, `traefik-internal`) can each declare `config-root: traefik` and share `/etc/traefik/`. Without `service.yaml`, two variants of the same tool would collide on each other's `<svc-id>` directory under `/etc/`.
@@ -430,8 +432,7 @@ The container goes in `quadlet/` (it's a `*.container`); the socket goes in `sys
 
 Resolved destinations:
 
-- `/etc/containers/systemd/webhook-receiver.container`
-- `/etc/containers/systemd/webhook-receiver.container.d/10-resources.conf`
+- `/etc/containers/systemd/core-ops/webhook-receiver.container`, with `10-resources.conf` merged in
 - `/etc/systemd/system/webhook-receiver.socket`
 - `/etc/systemd/system/webhook-receiver.socket.d/10-hardening.conf`
 
@@ -483,8 +484,7 @@ NODE_EXPORTER_LOG_LEVEL=debug
 
 When `core-ops plan` runs on `host-a`:
 
-- `/etc/containers/systemd/node-exporter.container` is the base container.
-- `/etc/containers/systemd/node-exporter.container.d/30-listen-port.conf` is the host's drop-in addition.
+- `/etc/containers/systemd/core-ops/node-exporter.container` is the base container with the host's drop-in `30-listen-port.conf` merged in.
 - `/etc/node-exporter/node-exporter.env` is the **host's** file, not the base service's. Whole-file replacement.
 
 Note the absence of an `overrides/` directory between `hosts/host-a/` and `node-exporter/`. The overlay tree mirrors the service tree directly.

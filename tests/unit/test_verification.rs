@@ -55,6 +55,7 @@ fn observed_state(units: Vec<ObservedUnit>) -> ObservedState {
             hostname: "alpha".to_string(),
             os_id: "fedora".to_string(),
         }),
+        foreign: Default::default(),
     }
 }
 
@@ -417,6 +418,7 @@ fn apply_output_events_follow_phase_and_plan_order() {
                 )]
                 .into_iter()
                 .collect(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -426,6 +428,7 @@ fn apply_output_events_follow_phase_and_plan_order() {
                 reason: "dependency changed".to_string(),
                 dependency_context: vec!["alpha.service".to_string()],
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -435,6 +438,7 @@ fn apply_output_events_follow_phase_and_plan_order() {
                 reason: "no change".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
         ],
         drift_records: Vec::new(),
@@ -523,6 +527,7 @@ fn apply_output_uses_recovered_terminal_vocabulary_for_recovery_actions() {
             reason: "runtime reconciliation required: unit not active: failed".to_string(),
             dependency_context: Vec::new(),
             semantic_diff: Default::default(),
+            notes: Vec::new(),
         }],
         drift_records: Vec::new(),
         graph: SemanticDependencyGraph {

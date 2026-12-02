@@ -5,7 +5,9 @@ use crate::cli::report::{
 use crate::core::audit::{build_audit_event, build_audit_record, summarize_evaluation, AuditEvent};
 use crate::core::errors::CoreError;
 use crate::core::evaluate::build_desired_snapshot_from_state;
-use crate::core::planner::{annotate_activated_services, annotate_template_instances};
+use crate::core::planner::{
+    annotate_activated_services, annotate_foreign_quadlets, annotate_template_instances,
+};
 use crate::core::reconcile::{
     normalize_verification_results_for_desired, reconcile_deterministic_plan_with_runtime,
     reconcile_plan, ReconcileDependencies,
@@ -64,6 +66,7 @@ pub fn plan(deps: &ReconcileDependencies<'_>, verbose: bool) -> Result<PlanOutpu
     deterministic.plan.requested_ref = result.desired.requested_ref.clone();
     annotate_template_instances(&mut deterministic.plan, &result.template_instances);
     annotate_activated_services(&mut deterministic.plan, &result.plan);
+    annotate_foreign_quadlets(&mut deterministic.plan, &observed.foreign);
     deterministic.plan.last_applied_requested_repository = last_applied_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.requested_repository.clone());
@@ -153,6 +156,7 @@ pub fn plan_stateless(
     deterministic.plan.requested_ref = result.desired.requested_ref.clone();
     annotate_template_instances(&mut deterministic.plan, &result.template_instances);
     annotate_activated_services(&mut deterministic.plan, &result.plan);
+    annotate_foreign_quadlets(&mut deterministic.plan, &observed.foreign);
     let diffs = result.diffs;
     let mut audit = build_audit_record(&result.run.run_id, diffs.clone(), &result.plan, Vec::new());
     audit
@@ -194,14 +198,40 @@ fn scope_id_for_observed(observed: &crate::core::types::ObservedState) -> String
         .host_info
         .as_ref()
         .map(|host| format!("host:{}", host.hostname))
-        .or_else(|| {
-            std::env::var(HOST_OVERRIDE_ENV)
-                .ok()
-                .filter(|host| !host.is_empty())
-                .map(|host| format!("host:{host}"))
-        })
+        .unwrap_or_else(host_scope_id)
+}
+
+/// Scope of the host this run manages when observed state carries no host
+/// info, which `read_observed_state` never sets.
+fn host_scope_id() -> String {
+    std::env::var(HOST_OVERRIDE_ENV)
+        .ok()
+        .filter(|host| !host.is_empty())
+        .map(|host| format!("host:{host}"))
         .or_else(default_host_scope_id)
         .unwrap_or_else(|| "scope:default".to_string())
+}
+
+/// Ownership for an init'd `plan`: the last-applied baseline of this host
+/// (empty when nothing was applied yet) and `--adopt`
+/// (quadlet-artifacts/Adoption of top-level files).
+pub fn initd_quadlet_ownership(
+    adopt: bool,
+) -> Result<crate::io::observed::QuadletOwnership, CoreError> {
+    let baseline = last_applied_snapshot_for_scope(&host_scope_id())?
+        .map(|retained| {
+            retained
+                .snapshot
+                .objects
+                .into_iter()
+                .map(|object| object.object_id)
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(crate::io::observed::QuadletOwnership {
+        baseline: Some(baseline),
+        adopt,
+    })
 }
 
 fn default_host_scope_id() -> Option<String> {

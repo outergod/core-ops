@@ -119,7 +119,7 @@ steps:
   - step_id: v2-deploy-not-run
     step_type: guest_command
     target: guest
-    command: 'sudo cat /var/tmp/on-demand/runs; test "$(sudo grep -cx deploy /var/tmp/on-demand/runs)" -eq 1 && test "$(sudo grep -cx fetch /var/tmp/on-demand/runs)" -eq 1 && grep -qx "Environment=DEPLOY_REVISION=2" /etc/containers/systemd/site-deploy.container'
+    command: 'sudo cat /var/tmp/on-demand/runs; test "$(sudo grep -cx deploy /var/tmp/on-demand/runs)" -eq 1 && test "$(sudo grep -cx fetch /var/tmp/on-demand/runs)" -eq 1 && grep -qx "Environment=DEPLOY_REVISION=2" /etc/containers/systemd/core-ops/site-deploy.container'
 assertions:
   - assertion_id: init-v1-succeeded
     assertion_type: step_exit_code_is

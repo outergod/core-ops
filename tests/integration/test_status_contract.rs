@@ -123,6 +123,7 @@ fn structured_diff_output_exposes_required_fields() {
             )]
             .into_iter()
             .collect(),
+            notes: Vec::new(),
         }],
         drift_records: vec![StructuredDriftRecord {
             object_id: "alpha.service".to_string(),
@@ -305,6 +306,7 @@ fn delete_entries_preserve_specific_resource_types_when_missing_from_desired_gra
                 reason: "actual object is outside desired snapshot".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -314,6 +316,7 @@ fn delete_entries_preserve_specific_resource_types_when_missing_from_desired_gra
                 reason: "actual object is outside desired snapshot".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -323,6 +326,7 @@ fn delete_entries_preserve_specific_resource_types_when_missing_from_desired_gra
                 reason: "actual object is outside desired snapshot".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -332,6 +336,7 @@ fn delete_entries_preserve_specific_resource_types_when_missing_from_desired_gra
                 reason: "actual object is outside desired snapshot".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
         ],
         drift_records: Vec::new(),
@@ -438,6 +443,7 @@ fn apply_output_exposes_required_fields_and_omits_absent_optionals() {
                 )]
                 .into_iter()
                 .collect(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -447,6 +453,7 @@ fn apply_output_exposes_required_fields_and_omits_absent_optionals() {
                 reason: "blocked prerequisite".to_string(),
                 dependency_context: vec!["gamma.service".to_string()],
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -456,6 +463,7 @@ fn apply_output_exposes_required_fields_and_omits_absent_optionals() {
                 reason: "no change".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
         ],
         drift_records: vec![StructuredDriftRecord {
@@ -582,6 +590,7 @@ fn apply_output_promotes_noop_verification_failures_to_failed_terminal_events() 
             reason: "no change".to_string(),
             dependency_context: Vec::new(),
             semantic_diff: Default::default(),
+            notes: Vec::new(),
         }],
         drift_records: Vec::new(),
         graph: SemanticDependencyGraph {
@@ -636,6 +645,7 @@ fn apply_output_uses_recovered_terminal_state_for_recovery_actions() {
             reason: "runtime reconciliation required: unit not active: failed".to_string(),
             dependency_context: Vec::new(),
             semantic_diff: Default::default(),
+            notes: Vec::new(),
         }],
         drift_records: vec![StructuredDriftRecord {
             object_id: "frontend.container".to_string(),
@@ -689,6 +699,7 @@ fn result_and_explain_output_expose_required_fields() {
                 )]
                 .into_iter()
                 .collect(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -698,6 +709,7 @@ fn result_and_explain_output_expose_required_fields() {
                 reason: "runtime reconciliation required: unit not active: failed".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
         ],
         drift_records: vec![StructuredDriftRecord {
@@ -800,6 +812,7 @@ fn contract_enum_values_and_ordering_remain_stable() {
                 reason: "runtime reconciliation required".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -809,6 +822,7 @@ fn contract_enum_values_and_ordering_remain_stable() {
                 reason: "declarative state matches desired state".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
         ],
         drift_records: vec![StructuredDriftRecord {

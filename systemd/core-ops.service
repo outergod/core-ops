@@ -10,7 +10,7 @@ Type=oneshot
 # read automatically by the agent — no flags needed here.
 #
 # Optional overrides (uncomment to use):
-# Environment=CORE_OPS_QUADLET_DIR=/etc/containers/systemd
+# Environment=CORE_OPS_QUADLET_DIR=/etc/containers/systemd/core-ops
 # Environment=CORE_OPS_STATE_FILE=/var/lib/core-ops/status.json
 # Environment=CORE_OPS_AUDIT_DIR=/var/log/core-ops
 ExecStart=/usr/bin/core-ops agent

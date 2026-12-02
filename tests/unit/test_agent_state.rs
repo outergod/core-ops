@@ -20,7 +20,7 @@ fn agent_with_no_state_file_returns_uninitialized() {
 
     let config = AgentConfig {
         restart_template_instances: false,
-        quadlet_dir: PathBuf::from("/etc/containers/systemd"),
+        quadlet_dir: PathBuf::from("/etc/containers/systemd/core-ops"),
         audit_dir: None,
         state_file: Some(path.clone()),
         reload_systemd: false,
@@ -68,7 +68,7 @@ fn agent_with_detached_state_returns_detached_exit_reason() {
 
     let config = AgentConfig {
         restart_template_instances: false,
-        quadlet_dir: PathBuf::from("/etc/containers/systemd"),
+        quadlet_dir: PathBuf::from("/etc/containers/systemd/core-ops"),
         audit_dir: None,
         state_file: Some(path.clone()),
         reload_systemd: false,
@@ -93,7 +93,7 @@ fn agent_with_corrupt_state_returns_distinct_error() {
 
     let config = AgentConfig {
         restart_template_instances: false,
-        quadlet_dir: std::path::PathBuf::from("/etc/containers/systemd"),
+        quadlet_dir: std::path::PathBuf::from("/etc/containers/systemd/core-ops"),
         audit_dir: None,
         state_file: Some(path.clone()),
         reload_systemd: false,

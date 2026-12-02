@@ -133,7 +133,7 @@ fn failed_reconciliation_preserves_last_applied_revision_and_desired_state_field
     std::env::set_var(STATE_FILE_ENV, &state_file);
     let _state_guard = StateFileGuard;
 
-    let host_quadlets = temp.join("host_quadlets");
+    let host_quadlets = temp.join("host_quadlets").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("host quadlets");
 
     let first = core_ops::cli::apply::apply_with_report(
@@ -221,7 +221,7 @@ fn desired_state_provenance_remains_host_scoped() {
     std::env::set_var(STATE_FILE_ENV, &state_file);
     let _state_guard = StateFileGuard;
 
-    let host_quadlets = temp.join("host_quadlets");
+    let host_quadlets = temp.join("host_quadlets").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("host quadlets");
 
     let result = core_ops::cli::apply::apply_with_report(
@@ -285,7 +285,7 @@ fn deterministic_apply_persists_convergence_state_next_to_status_snapshot() {
     std::env::set_var(STATE_FILE_ENV, &state_file);
     let _state_guard = StateFileGuard;
 
-    let host_quadlets = temp.join("host_quadlets");
+    let host_quadlets = temp.join("host_quadlets").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("host quadlets");
 
     let output = core_ops::cli::apply::apply_with_report(
@@ -364,7 +364,7 @@ fn apply_report_uses_retained_baseline_for_unchanged_reruns() {
     std::env::set_var(STATE_FILE_ENV, &state_file);
     let _state_guard = StateFileGuard;
 
-    let host_quadlets = temp.join("host_quadlets");
+    let host_quadlets = temp.join("host_quadlets").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("host quadlets");
 
     let first = core_ops::cli::apply::apply_with_report(
@@ -428,6 +428,7 @@ fn explain_output_supports_single_object_inspection_with_mount_metadata() {
                 reason: "runtime reconciliation required: unit not active: failed".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             core_ops::core::types::DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -437,6 +438,7 @@ fn explain_output_supports_single_object_inspection_with_mount_metadata() {
                 reason: "desired, last applied, and actual state already match".to_string(),
                 dependency_context: vec!["var-lib-demo.mount".to_string()],
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
         ],
         drift_records: vec![core_ops::core::types::StructuredDriftRecord {
@@ -507,6 +509,7 @@ fn humane_explain_output_prioritizes_state_reason_intent_and_identity() {
                 reason: "declarative state matches desired state".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             core_ops::core::types::DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -516,6 +519,7 @@ fn humane_explain_output_prioritizes_state_reason_intent_and_identity() {
                 reason: "declarative state matches desired state".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             core_ops::core::types::DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -525,6 +529,7 @@ fn humane_explain_output_prioritizes_state_reason_intent_and_identity() {
                 reason: "declarative state matches desired state".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             core_ops::core::types::DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -538,6 +543,7 @@ fn humane_explain_output_prioritizes_state_reason_intent_and_identity() {
                     "frontend-data.volume".to_string(),
                 ],
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
         ],
         drift_records: Vec::new(),

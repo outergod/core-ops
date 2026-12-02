@@ -151,6 +151,7 @@ fn result_output_rendering_preserves_outcome_and_object_order() {
                 reason: "object missing from actual state".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             core_ops::core::types::DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -160,6 +161,7 @@ fn result_output_rendering_preserves_outcome_and_object_order() {
                 reason: "desired, last applied, and actual state already match".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
         ],
         drift_records: Vec::new(),

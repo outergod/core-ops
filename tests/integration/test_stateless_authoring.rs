@@ -38,7 +38,8 @@ fn copy_example_rename_host_and_iterate_succeeds() {
     let rewritten = body.replace("host: example", "host: myhost");
     std::fs::write(&host_yaml, rewritten).expect("write host.yaml");
 
-    let qdir = tempfile::TempDir::new().expect("quadlet tempdir");
+    let qdir_parent = tempfile::TempDir::new().expect("quadlet tempdir");
+    let qdir = qdir_parent.path().join("core-ops");
     let output = coreops()
         .arg("plan")
         .arg("--source-repo")
@@ -46,7 +47,7 @@ fn copy_example_rename_host_and_iterate_succeeds() {
         .arg("--host")
         .arg("myhost")
         .arg("--quadlet-dir")
-        .arg(qdir.path())
+        .arg(&qdir)
         .output()
         .expect("invoke core-ops");
     assert!(

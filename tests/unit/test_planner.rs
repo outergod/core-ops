@@ -69,6 +69,7 @@ fn observed_state(workloads: Vec<Workload>) -> ObservedState {
         template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
+        foreign: Default::default(),
     }
 }
 

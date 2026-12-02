@@ -7,6 +7,10 @@ use crate::core::unit::{render_automount_unit, render_mount_unit};
 
 pub(crate) const SOCKET_MANAGED_MARKER: &str = "# managed-by: core-ops";
 
+/// Default Quadlet directory: the managed Quadlet root below the generator's
+/// directory (quadlet-artifacts/Quadlet directory placement).
+pub const DEFAULT_QUADLET_DIR: &str = "/etc/containers/systemd/core-ops";
+
 #[derive(Debug)]
 pub enum QuadletError {
     UnsupportedExtension(String),
@@ -32,13 +36,45 @@ impl std::fmt::Display for QuadletError {
 
 impl std::error::Error for QuadletError {}
 
-pub fn read_quadlet_dir(dir: &Path) -> Result<Vec<Workload>, QuadletError> {
-    let mut workloads = Vec::new();
-    read_quadlet_dir_inner(dir, &mut workloads)?;
-    Ok(workloads)
+/// The Quadlet directory may be absent until core-ops writes its first file,
+/// but its parent, the generator's directory, must exist (quadlet-artifacts/
+/// Missing Quadlet directory fails). Returns the missing parent, if any.
+pub fn missing_quadlet_dir_parent(dir: &Path) -> Option<PathBuf> {
+    if dir.is_dir() {
+        return None;
+    }
+    match dir.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() && !parent.is_dir() => {
+            Some(parent.to_path_buf())
+        }
+        _ => None,
+    }
 }
 
-fn read_quadlet_dir_inner(dir: &Path, workloads: &mut Vec<Workload>) -> Result<(), QuadletError> {
+pub fn read_quadlet_dir(dir: &Path) -> Result<Vec<Workload>, QuadletError> {
+    Ok(read_quadlet_dir_entries(dir)?
+        .into_iter()
+        .map(|(_, workload)| workload)
+        .collect())
+}
+
+/// Like `read_quadlet_dir`, but keeps the host path each workload was read
+/// from, so observed-state checks can name the files involved.
+pub(crate) fn read_quadlet_dir_entries(
+    dir: &Path,
+) -> Result<Vec<(PathBuf, Workload)>, QuadletError> {
+    let mut entries = Vec::new();
+    if !dir.exists() {
+        return Ok(entries);
+    }
+    read_quadlet_dir_inner(dir, &mut entries)?;
+    Ok(entries)
+}
+
+fn read_quadlet_dir_inner(
+    dir: &Path,
+    entries: &mut Vec<(PathBuf, Workload)>,
+) -> Result<(), QuadletError> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
@@ -48,7 +84,7 @@ fn read_quadlet_dir_inner(dir: &Path, workloads: &mut Vec<Workload>) -> Result<(
                     continue;
                 }
             }
-            read_quadlet_dir_inner(&path, workloads)?;
+            read_quadlet_dir_inner(&path, entries)?;
             continue;
         }
         let file_name = match path.file_name().and_then(|name| name.to_str()) {
@@ -58,25 +94,37 @@ fn read_quadlet_dir_inner(dir: &Path, workloads: &mut Vec<Workload>) -> Result<(
         if file_name.starts_with('.') {
             continue;
         }
-        match load_quadlet_file(&path) {
-            // Native services live only in the systemd unit directory; a
-            // `.service` here is not a managed workload (quadlet-artifacts/
-            // Stale native unit discovery).
-            Ok(workload) if workload.quadlet_type == QuadletType::Service => {
-                log::warn!("unsupported quadlet extension: service");
+        match parse_quadlet_name(file_name) {
+            // Native units live only in the systemd unit directory; one here
+            // is not core-ops's file and is neither observed nor removed
+            // (quadlet-artifacts/Quadlet directory scan ignores unsupported
+            // files).
+            Ok((_, quadlet_type)) if !is_quadlet_input(&quadlet_type) => {
+                log::warn!("native unit in quadlet directory: {}", file_name);
+                continue;
             }
-            Ok(workload) => workloads.push(workload),
+            Ok(_) => {}
             Err(QuadletError::UnsupportedExtension(ext)) => {
                 log::warn!("unsupported quadlet extension: {}", ext);
+                continue;
             }
             Err(err) => return Err(err),
         }
+        let workload = load_quadlet_file(&path)?;
+        entries.push((path, workload));
     }
 
     Ok(())
 }
 
-fn load_quadlet_file(path: &Path) -> Result<Workload, QuadletError> {
+pub(crate) fn is_quadlet_input(quadlet_type: &QuadletType) -> bool {
+    matches!(
+        quadlet_type,
+        QuadletType::Container | QuadletType::Volume | QuadletType::Network | QuadletType::Pod
+    )
+}
+
+pub(crate) fn load_quadlet_file(path: &Path) -> Result<Workload, QuadletError> {
     let file_name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -151,4 +199,96 @@ pub fn render_native_mount_units(declaration: &MountDeclaration) -> Vec<(String,
         units.push(automount);
     }
     units
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::sync::Once;
+
+    thread_local! {
+        static CAPTURED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Records warnings per thread, so parallel tests do not see each
+    /// other's log lines.
+    struct CaptureLogger;
+
+    impl log::Log for CaptureLogger {
+        fn enabled(&self, metadata: &log::Metadata) -> bool {
+            metadata.level() <= log::Level::Warn
+        }
+
+        fn log(&self, record: &log::Record) {
+            if self.enabled(record.metadata()) {
+                CAPTURED.with(|lines| lines.borrow_mut().push(record.args().to_string()));
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    fn capture_warnings<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+        static INIT: Once = Once::new();
+        INIT.call_once(|| {
+            log::set_boxed_logger(Box::new(CaptureLogger)).expect("install logger");
+            log::set_max_level(log::LevelFilter::Warn);
+        });
+        CAPTURED.with(|lines| lines.borrow_mut().clear());
+        let result = f();
+        let lines = CAPTURED.with(|lines| lines.borrow_mut().drain(..).collect());
+        (result, lines)
+    }
+
+    #[test]
+    fn scan_keeps_quadlet_inputs_and_skips_native_units_with_a_warning() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for file in [
+            "app.container",
+            "data.volume",
+            "net.network",
+            "group.pod",
+            "http.socket",
+            "backup.timer",
+            "srv-data.mount",
+        ] {
+            fs::write(dir.path().join(file), "[Unit]\n").expect("write unit");
+        }
+
+        let (workloads, warnings) = capture_warnings(|| read_quadlet_dir(dir.path()));
+        let mut names: Vec<String> = workloads
+            .expect("scan")
+            .into_iter()
+            .map(|workload| workload.systemd_unit_name)
+            .collect();
+        names.sort();
+
+        assert_eq!(
+            names,
+            ["app.container", "data.volume", "group.pod", "net.network"]
+        );
+        let mut warnings = warnings;
+        warnings.sort();
+        assert_eq!(
+            warnings,
+            [
+                "native unit in quadlet directory: backup.timer",
+                "native unit in quadlet directory: http.socket",
+                "native unit in quadlet directory: srv-data.mount",
+            ]
+        );
+    }
+
+    #[test]
+    fn scan_warns_for_unsupported_files_but_not_dotfiles() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::write(dir.path().join("notes.txt"), "").expect("write notes");
+        fs::write(dir.path().join(".keep"), "").expect("write keep");
+
+        let (workloads, warnings) = capture_warnings(|| read_quadlet_dir(dir.path()));
+
+        assert!(workloads.expect("scan").is_empty());
+        assert_eq!(warnings, ["unsupported quadlet extension: txt"]);
+    }
 }

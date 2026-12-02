@@ -42,7 +42,7 @@ fn observed_state_keeps_managed_native_mounts_visible_for_removal_planning() {
             .as_nanos()
     ));
     fs::create_dir_all(&temp).expect("temp dir");
-    let quadlet_dir = temp.join("quadlets");
+    let quadlet_dir = temp.join("quadlets").join("core-ops");
     let systemd_dir = temp.join("systemd");
     fs::create_dir_all(&quadlet_dir).expect("quadlet dir");
     fs::create_dir_all(&systemd_dir).expect("systemd dir");
@@ -104,7 +104,7 @@ fn observed_state_keeps_layered_generated_native_mounts_visible_for_removal_plan
             .as_nanos()
     ));
     fs::create_dir_all(&temp).expect("temp dir");
-    let quadlet_dir = temp.join("quadlets");
+    let quadlet_dir = temp.join("quadlets").join("core-ops");
     let systemd_dir = temp.join("systemd");
     fs::create_dir_all(&quadlet_dir).expect("quadlet dir");
     fs::create_dir_all(&systemd_dir).expect("systemd dir");
@@ -166,7 +166,7 @@ fn apply_prepares_target_path_and_starts_mount_before_service() {
             .as_nanos()
     ));
     fs::create_dir_all(&temp).expect("temp dir");
-    let quadlet_dir = temp.join("quadlets");
+    let quadlet_dir = temp.join("quadlets").join("core-ops");
     let systemd_dir = temp.join("systemd");
     fs::create_dir_all(&quadlet_dir).expect("quadlet dir");
     fs::create_dir_all(&systemd_dir).expect("systemd dir");
@@ -276,7 +276,7 @@ fn apply_starts_automount_before_service_without_starting_mount_unit() {
             .as_nanos()
     ));
     fs::create_dir_all(&temp).expect("temp dir");
-    let quadlet_dir = temp.join("quadlets");
+    let quadlet_dir = temp.join("quadlets").join("core-ops");
     let systemd_dir = temp.join("systemd");
     fs::create_dir_all(&quadlet_dir).expect("quadlet dir");
     fs::create_dir_all(&systemd_dir).expect("systemd dir");
@@ -384,7 +384,7 @@ fn apply_accepts_existing_symlink_mountpoint() {
             .as_nanos()
     ));
     fs::create_dir_all(&temp).expect("temp dir");
-    let quadlet_dir = temp.join("quadlets");
+    let quadlet_dir = temp.join("quadlets").join("core-ops");
     let systemd_dir = temp.join("systemd");
     fs::create_dir_all(&quadlet_dir).expect("quadlet dir");
     fs::create_dir_all(&systemd_dir).expect("systemd dir");
@@ -464,7 +464,7 @@ fn apply_accepts_existing_directory_mountpoint_without_mutating_it() {
             .as_nanos()
     ));
     fs::create_dir_all(&temp).expect("temp dir");
-    let quadlet_dir = temp.join("quadlets");
+    let quadlet_dir = temp.join("quadlets").join("core-ops");
     let systemd_dir = temp.join("systemd");
     fs::create_dir_all(&quadlet_dir).expect("quadlet dir");
     fs::create_dir_all(&systemd_dir).expect("systemd dir");
@@ -541,7 +541,7 @@ fn apply_skips_prepare_for_existing_managed_mount_units() {
             .as_nanos()
     ));
     fs::create_dir_all(&temp).expect("temp dir");
-    let quadlet_dir = temp.join("quadlets");
+    let quadlet_dir = temp.join("quadlets").join("core-ops");
     let systemd_dir = temp.join("systemd");
     fs::create_dir_all(&quadlet_dir).expect("quadlet dir");
     fs::create_dir_all(&systemd_dir).expect("systemd dir");

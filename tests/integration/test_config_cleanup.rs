@@ -32,7 +32,7 @@ fn config_workload(path: &str, contents: &str) -> Workload {
 
 #[test]
 fn removes_stale_config_files_under_managed_root() {
-    let quadlet_dir = temp_dir("core_ops_config_cleanup_quadlets");
+    let quadlet_dir = temp_dir("core_ops_config_cleanup_quadlets").join("core-ops");
     std::fs::create_dir_all(&quadlet_dir).expect("create quadlet dir");
 
     let root = temp_dir("core_ops_config_root").join("etc/service");
@@ -74,7 +74,7 @@ fn removes_stale_config_files_under_managed_root() {
 #[test]
 fn mount_related_config_reapply_is_idempotent() {
     let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
-    let quadlet_dir = temp_dir("core_ops_mount_config_quadlets");
+    let quadlet_dir = temp_dir("core_ops_mount_config_quadlets").join("core-ops");
     let systemd_dir = temp_dir("core_ops_mount_config_systemd");
     std::fs::create_dir_all(&quadlet_dir).expect("create quadlet dir");
     std::fs::create_dir_all(&systemd_dir).expect("create systemd dir");

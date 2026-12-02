@@ -82,7 +82,7 @@ fn plan_does_not_apply_changes() {
     let repo = temp_dir("core_ops_repo_plan");
     let rev = init_git_repo(&repo, "example-host");
 
-    let host_quadlets = temp_dir("core_ops_host_plan");
+    let host_quadlets = temp_dir("core_ops_host_plan").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let deps = ReconcileDependencies {
@@ -114,7 +114,7 @@ fn cli_plan_summary_uses_deterministic_reconciliation_view() {
     let repo = temp_dir("core_ops_repo_plan_summary");
     let rev = init_git_repo(&repo, "example-host");
 
-    let host_quadlets = temp_dir("core_ops_host_plan_summary");
+    let host_quadlets = temp_dir("core_ops_host_plan_summary").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let deps = ReconcileDependencies {
@@ -157,7 +157,7 @@ fn cli_plan_distinguishes_first_run_and_recovery_headers() {
     let repo = temp_dir("core_ops_repo_plan_first_run");
     let rev = init_git_repo(&repo, "example-host");
 
-    let first_run_quadlets = temp_dir("core_ops_host_plan_first_run");
+    let first_run_quadlets = temp_dir("core_ops_host_plan_first_run").join("core-ops");
     fs::create_dir_all(&first_run_quadlets).expect("create host quadlets");
     let first_deps = ReconcileDependencies {
         restart_template_instances: false,
@@ -176,7 +176,7 @@ fn cli_plan_distinguishes_first_run_and_recovery_headers() {
     let first_summary = strip_ansi(&first_output.summary);
     assert!(first_summary.contains("(first run)"));
 
-    let recovery_quadlets = temp_dir("core_ops_host_plan_recovery");
+    let recovery_quadlets = temp_dir("core_ops_host_plan_recovery").join("core-ops");
     fs::create_dir_all(&recovery_quadlets).expect("create recovery quadlets");
     fs::write(
         recovery_quadlets.join("alpha.container"),
@@ -209,7 +209,7 @@ fn cli_plan_exposes_machine_readable_plan_output() {
     let repo = temp_dir("core_ops_repo_plan_machine");
     let rev = init_git_repo(&repo, "example-host");
 
-    let host_quadlets = temp_dir("core_ops_host_plan_machine");
+    let host_quadlets = temp_dir("core_ops_host_plan_machine").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let deps = ReconcileDependencies {
@@ -244,7 +244,7 @@ fn cli_plan_json_stdout_remains_machine_parseable_with_audit_dir() {
     let repo = temp_dir("core_ops_repo_plan_json_audit");
     let rev = init_git_repo(&repo, "example-host");
 
-    let host_quadlets = temp_dir("core_ops_host_plan_json_audit");
+    let host_quadlets = temp_dir("core_ops_host_plan_json_audit").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let audit_dir = temp_dir("core_ops_plan_audit_dir");
@@ -287,7 +287,7 @@ fn cli_plan_uses_host_override_for_scope_when_observed_host_info_is_absent() {
     let repo = temp_dir("core_ops_repo_plan_host_scope");
     let rev = init_git_repo(&repo, "kadath");
 
-    let host_quadlets = temp_dir("core_ops_host_plan_host_scope");
+    let host_quadlets = temp_dir("core_ops_host_plan_host_scope").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let deps = ReconcileDependencies {
@@ -318,7 +318,7 @@ fn cli_plan_header_uses_persisted_last_applied_revision_when_available() {
     let repo = temp_dir("core_ops_repo_plan_previous_revision");
     let rev = init_git_repo(&repo, "example-host");
 
-    let host_quadlets = temp_dir("core_ops_host_plan_previous_revision");
+    let host_quadlets = temp_dir("core_ops_host_plan_previous_revision").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let state_dir = temp_dir("core_ops_state_plan_previous_revision");
@@ -361,7 +361,7 @@ fn cli_plan_fails_when_persisted_state_is_unreadable() {
     let repo = temp_dir("core_ops_repo_plan_unreadable_state");
     let rev = init_git_repo(&repo, "example-host");
 
-    let host_quadlets = temp_dir("core_ops_host_plan_unreadable_state");
+    let host_quadlets = temp_dir("core_ops_host_plan_unreadable_state").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let state_dir = temp_dir("core_ops_state_plan_unreadable_state");
@@ -478,7 +478,7 @@ fn observed_snapshot_matches_desired_snapshot_when_contents_match() {
     let rev = init_git_repo(&repo, "example-host");
     let desired = load_desired_state(repo.to_str().unwrap(), &rev).expect("desired state");
 
-    let host_quadlets = temp_dir("core_ops_host_snapshot_match");
+    let host_quadlets = temp_dir("core_ops_host_snapshot_match").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
     for workload in &desired.workloads {
         fs::write(
@@ -733,6 +733,7 @@ fn cli_plan_uses_retained_snapshot_baseline_for_expected_deletions() {
             hostname: "alpha".to_string(),
             os_id: "fedora-coreos".to_string(),
         }),
+        foreign: Default::default(),
     };
     let actual = build_observed_snapshot(&observed_state, None, "host:alpha");
     let retained_snapshot = NormalizedSnapshot {
@@ -831,6 +832,7 @@ fn config_observed_state(workloads: Vec<Workload>) -> core_ops::core::types::Obs
         template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
+        foreign: Default::default(),
     }
 }
 
@@ -845,6 +847,7 @@ fn config_observed_state_with_units(
         template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
+        foreign: Default::default(),
     }
 }
 
@@ -1075,6 +1078,7 @@ fn config_file_change_report_shows_restarted_when_restart_executed() {
             reason: "config file changed".to_string(),
             dependency_context: Vec::new(),
             semantic_diff: BTreeMap::new(),
+            notes: Vec::new(),
         }],
         drift_records: Vec::new(),
         graph: SemanticDependencyGraph {
@@ -1139,6 +1143,7 @@ fn config_file_change_report_shows_failed_when_restart_fails() {
             reason: "config file changed".to_string(),
             dependency_context: Vec::new(),
             semantic_diff: BTreeMap::new(),
+            notes: Vec::new(),
         }],
         drift_records: Vec::new(),
         graph: SemanticDependencyGraph {
@@ -1435,7 +1440,7 @@ fn plan_in_detached_state_prepends_detached_header() {
     let repo = temp_dir("core_ops_repo_plan_detached");
     let rev = init_git_repo(&repo, "example-host");
 
-    let host_quadlets = temp_dir("core_ops_host_plan_detached");
+    let host_quadlets = temp_dir("core_ops_host_plan_detached").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let state_dir = temp_dir("core_ops_state_plan_detached");
@@ -2057,4 +2062,201 @@ fn plan_shows_the_reenable_of_a_timer_disabled_out_of_band_as_recover() {
         "{machine}"
     );
     assert!(summary.contains("unit not enabled: disabled"), "{summary}");
+}
+
+#[test]
+fn cli_plan_fails_on_same_container_in_two_subdirectories() {
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let repo = temp_dir("core_ops_repo_plan_duplicate_observed");
+    let rev = init_git_repo(&repo, "example-host");
+
+    let host_quadlets = temp_dir("core_ops_host_plan_duplicate_observed").join("core-ops");
+    for sub in ["a", "b"] {
+        fs::create_dir_all(host_quadlets.join(sub)).expect("create subdirectory");
+        fs::write(
+            host_quadlets.join(sub).join("app.container"),
+            "[Container]\nImage=alpine\n",
+        )
+        .expect("write container");
+    }
+    let systemd_units = temp_dir("core_ops_units_plan_duplicate_observed");
+    fs::create_dir_all(&systemd_units).expect("create systemd unit dir");
+
+    let state_file = temp_dir("core_ops_plan_duplicate_observed_state.json");
+    persist_never_run_state(&state_file, repo.to_str().expect("repo path"), &rev)
+        .expect("write init state");
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_core-ops"))
+        .arg("plan")
+        .arg("--quadlet-dir")
+        .arg(host_quadlets.to_str().expect("quadlet dir"))
+        .env(STATE_FILE_ENV, &state_file)
+        .env(HOST_OVERRIDE_ENV, "example-host")
+        .env(core_ops::io::systemd::SYSTEMD_UNIT_DIR_ENV, &systemd_units)
+        .output()
+        .expect("run core-ops plan");
+
+    assert!(!output.status.success(), "plan succeeded: {:?}", output);
+    // miette wraps long messages with `│` gutters; compare without them.
+    let squash = |value: &str| -> String {
+        value
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '│')
+            .collect()
+    };
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let expected = format!(
+        "duplicate observed unit: app.service: {} and {}",
+        host_quadlets.join("a/app.container").display(),
+        host_quadlets.join("b/app.container").display()
+    );
+    assert!(squash(&stderr).contains(&squash(&expected)), "stderr: {stderr}");
+}
+
+// ---- quadlet-artifacts/Shadowed artifacts are blocked, Foreign drop-ins are reported ----
+
+/// A stateless source repository desiring `alpha.container`, and a generator
+/// directory with an empty managed root `core-ops/` below it.
+fn shadowing_fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(repo.join("services/alpha/quadlet")).expect("services dir");
+    fs::create_dir_all(repo.join("hosts/example")).expect("hosts dir");
+    fs::write(
+        repo.join("services/alpha/quadlet/alpha.container"),
+        "[Container]\nImage=alpine\n",
+    )
+    .expect("write alpha.container");
+    fs::write(
+        repo.join("hosts/example/host.yaml"),
+        "host: example\nservices:\n  - alpha\n",
+    )
+    .expect("write host.yaml");
+    let generator = tmp.path().join("containers-systemd");
+    fs::create_dir_all(generator.join("core-ops")).expect("managed root");
+    let stub = tmp.path().join("bin/systemctl");
+    fs::create_dir_all(stub.parent().expect("bin dir")).expect("bin dir");
+    fs::write(
+        &stub,
+        "#!/bin/sh\ncase \"$1\" in\n  show) echo ActiveState=active; echo UnitFileState=enabled ;;\n  is-system-running) echo running ;;\nesac\nexit 0\n",
+    )
+    .expect("write systemctl stub");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod stub");
+    }
+    (tmp, repo, generator)
+}
+
+/// Runs `plan` in JSON and human form and returns the `alpha.container`
+/// entry plus the human output.
+fn plan_alpha_entry(
+    repo: &std::path::Path,
+    generator: &std::path::Path,
+    adopt: bool,
+) -> (serde_json::Value, String) {
+    let run = |format: &str| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_core-ops"));
+        command
+            .arg("plan")
+            .arg("--source-repo")
+            .arg(repo)
+            .arg("--host")
+            .arg("example")
+            .arg("--quadlet-dir")
+            .arg(generator.join("core-ops"))
+            .arg(format)
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    generator.with_file_name("bin").display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            );
+        if adopt {
+            command.arg("--adopt");
+        }
+        let output = command.output().expect("run core-ops plan");
+        assert!(output.status.success(), "plan failed: {output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let parsed: serde_json::Value = serde_json::from_str(run("--json").trim()).expect("plan JSON");
+    let entry = parsed["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find(|entry| entry["object"]["name"] == "alpha.container")
+        .cloned()
+        .expect("alpha.container entry");
+    (entry, strip_ansi(&run("--verbose")))
+}
+
+#[test]
+fn plan_blocks_artifact_shadowed_from_another_tools_directory() {
+    let (_tmp, repo, generator) = shadowing_fixture();
+    fs::create_dir_all(generator.join("other-tool")).expect("other tool dir");
+    let shadow = generator.join("other-tool/alpha.container");
+    fs::write(&shadow, "[Container]\nImage=other\n").expect("write shadow");
+    let cause = format!("shadowed by {}", shadow.display());
+
+    for adopt in [false, true] {
+        let (entry, human) = plan_alpha_entry(&repo, &generator, adopt);
+        assert_eq!(entry["action"], "blocked", "adopt={adopt}: {entry}");
+        assert_eq!(entry["causes"][0]["summary"], cause.as_str(), "adopt={adopt}");
+        assert!(human.contains(&cause), "adopt={adopt}: {human}");
+    }
+    assert!(shadow.exists());
+}
+
+#[test]
+fn plan_blocks_foreign_top_level_file_without_adopt() {
+    let (_tmp, repo, generator) = shadowing_fixture();
+    let shadow = generator.join("alpha.container");
+    fs::write(&shadow, "[Container]\nImage=other\n").expect("write shadow");
+    let cause = format!("shadowed by {}; rerun with --adopt", shadow.display());
+
+    let (entry, human) = plan_alpha_entry(&repo, &generator, false);
+
+    assert_eq!(entry["action"], "blocked", "{entry}");
+    assert_eq!(entry["causes"][0]["summary"], cause.as_str());
+    assert!(human.contains(&cause), "{human}");
+}
+
+#[test]
+fn plan_reports_foreign_dropin_without_changing_classification() {
+    let (_tmp, repo, generator) = shadowing_fixture();
+    fs::write(
+        generator.join("core-ops/alpha.container"),
+        "[Container]\nImage=alpine\n",
+    )
+    .expect("write managed alpha.container");
+    let dropin = generator.join("alpha.container.d");
+    fs::create_dir_all(&dropin).expect("drop-in dir");
+    fs::write(dropin.join("override.conf"), "[Container]\nEnvironment=X=1\n")
+        .expect("write drop-in");
+    let note = format!("modified by drop-in {}", dropin.display());
+
+    let (entry, human) = plan_alpha_entry(&repo, &generator, false);
+
+    assert_eq!(entry["action"], "no_op", "{entry}");
+    assert_eq!(entry["notes"][0], note.as_str(), "{entry}");
+    assert!(human.contains(&note), "{human}");
+}
+
+#[test]
+fn stateless_plan_adopts_top_level_file_only_with_adopt() {
+    let (_tmp, repo, generator) = shadowing_fixture();
+    let top_level = generator.join("alpha.container");
+    fs::write(&top_level, "[Container]\nImage=alpine\n").expect("write top-level file");
+    let reason = format!("adopted from {}", top_level.display());
+
+    let (entry, _) = plan_alpha_entry(&repo, &generator, false);
+    assert_eq!(entry["action"], "blocked", "{entry}");
+
+    let (entry, human) = plan_alpha_entry(&repo, &generator, true);
+    assert_eq!(entry["action"], "update", "{entry}");
+    assert_eq!(entry["causes"][0]["summary"], reason.as_str());
+    assert!(human.contains(&reason), "{human}");
+    assert!(top_level.exists(), "plan must not touch the top-level file");
 }

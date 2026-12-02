@@ -50,7 +50,8 @@ fn example_01_caddy_whoami_parses_and_plans() {
     }
 
     // (d) `core-ops plan --source-repo <dir> --host example` exits 0.
-    let quadlet_dir = tempfile::TempDir::new().expect("tempdir");
+    let quadlet_dir_parent = tempfile::TempDir::new().expect("tempdir");
+    let quadlet_dir = quadlet_dir_parent.path().join("core-ops");
     let output = Command::new(env!("CARGO_BIN_EXE_core-ops"))
         .arg("plan")
         .arg("--source-repo")
@@ -58,7 +59,7 @@ fn example_01_caddy_whoami_parses_and_plans() {
         .arg("--host")
         .arg("example")
         .arg("--quadlet-dir")
-        .arg(quadlet_dir.path())
+        .arg(&quadlet_dir)
         .output()
         .expect("invoke core-ops binary");
     assert!(

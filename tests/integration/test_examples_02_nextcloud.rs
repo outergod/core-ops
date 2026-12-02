@@ -54,7 +54,8 @@ fn example_02_nextcloud_parses_and_plans() {
         );
     }
 
-    let quadlet_dir = tempfile::TempDir::new().expect("tempdir");
+    let quadlet_dir_parent = tempfile::TempDir::new().expect("tempdir");
+    let quadlet_dir = quadlet_dir_parent.path().join("core-ops");
     let output = Command::new(env!("CARGO_BIN_EXE_core-ops"))
         .arg("plan")
         .arg("--source-repo")
@@ -62,7 +63,7 @@ fn example_02_nextcloud_parses_and_plans() {
         .arg("--host")
         .arg("example")
         .arg("--quadlet-dir")
-        .arg(quadlet_dir.path())
+        .arg(&quadlet_dir)
         .output()
         .expect("invoke core-ops binary");
     assert!(

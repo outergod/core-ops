@@ -31,7 +31,7 @@ fn config_workload(path: &str, contents: &str) -> Workload {
 
 #[test]
 fn does_not_manage_files_outside_config_roots() {
-    let quadlet_dir = temp_dir("core_ops_config_roots_quadlets");
+    let quadlet_dir = temp_dir("core_ops_config_roots_quadlets").join("core-ops");
     std::fs::create_dir_all(&quadlet_dir).expect("create quadlet dir");
 
     let root = temp_dir("core_ops_config_root").join("etc/service");

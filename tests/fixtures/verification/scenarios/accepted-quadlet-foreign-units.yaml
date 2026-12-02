@@ -1,0 +1,114 @@
+scenario_id: accepted-quadlet-foreign-units
+title: Foreign Quadlet units next to the managed root are left alone, and a shadowing one is adopted only with --adopt
+description: Another tool runs `guest.container` and its own `alpha.container` from the top level of `/etc/containers/systemd`. A source repository that desires `alpha.container` is applied twice. Without `--adopt`, `alpha.container` is blocked because the foreign file shadows it, and nothing is written. With `--adopt`, core-ops moves it into `/etc/containers/systemd/core-ops/` and Podman's generator loads it from there. `guest.service` keeps running throughout.
+scenario_classes:
+  - convergence
+source: accepted
+behavioral_claim: 'core-ops never stops, rewrites or removes a Quadlet file outside its managed root: a foreign unit with another name keeps running, and a foreign same-named file blocks the desired artifact with `rerun with --adopt` until an apply with `--adopt` takes it over, after which the generator loads the unit from the managed root.'
+rationale: Live-host proof for quadlet-managed-root (quadlet-artifacts Quadlet directory ownership, Shadowed artifacts are blocked, Adoption of top-level files; reconciliation Managed ownership scope). The `quadlet -dryrun` check guards the generator behavior the design relies on, that a unit in a subdirectory is loaded once the top-level copy is gone; a podman release that changes it fails this scenario.
+environment:
+  profile: single-blessed-vm
+fixtures:
+  repo_fixture: tests/fixtures/verification/repos/quadlet-managed-root-history
+  revision_under_test: root-v1
+  repository_evolution:
+    history_fixture: tests/fixtures/verification/repos/quadlet-managed-root-history
+    revisions:
+      - root-v1
+    states:
+      - valid
+    transition_expectations:
+      - root-v1 is blocked by the foreign alpha.container without --adopt and adopts it with --adopt
+steps:
+  - step_id: boot
+    step_type: boot
+    target: guest
+  - step_id: place-foreign-units
+    step_type: guest_command
+    target: guest
+    command: 'printf "[Container]\nImage=docker.io/library/caddy:2.10.2-alpine\nContainerName=guest\n" | sudo tee /etc/containers/systemd/guest.container && printf "[Unit]\nDescription=Foreign alpha\n\n[Container]\nImage=docker.io/library/caddy:2.10.2-alpine\nContainerName=alpha\n" | sudo tee /etc/containers/systemd/alpha.container && sudo systemctl daemon-reload && sudo systemctl start guest.service alpha.service && systemctl is-active guest.service && systemctl show -p InvocationID --value guest.service | sudo tee /var/tmp/guest-id'
+  - step_id: init
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: root-v1
+
+  # (a) without --adopt the shadowed artifact is blocked and nothing is written
+  - step_id: apply-without-adopt
+    step_type: coreops_action
+    target: guest
+    expected_exit_behavior: failure
+    action:
+      action: apply
+      host: test-vm
+      mode: json
+  - step_id: blocked-state
+    step_type: guest_command
+    target: guest
+    command: 'grep -qx "Description=Foreign alpha" /etc/containers/systemd/alpha.container && test ! -e /etc/containers/systemd/core-ops/alpha.container && test -f /etc/containers/systemd/guest.container && systemctl is-active guest.service && test "$(systemctl show -p InvocationID --value guest.service)" = "$(sudo cat /var/tmp/guest-id)"'
+
+  # (b) with --adopt the file moves into the managed root
+  - step_id: apply-with-adopt
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: json
+      adopt: true
+  - step_id: adopted-state
+    step_type: guest_command
+    target: guest
+    command: 'test -f /etc/containers/systemd/core-ops/alpha.container && test ! -e /etc/containers/systemd/alpha.container && systemctl is-active alpha.service && test -f /etc/containers/systemd/guest.container && systemctl is-active guest.service && test "$(systemctl show -p InvocationID --value guest.service)" = "$(sudo cat /var/tmp/guest-id)"'
+  - step_id: generator-source
+    step_type: guest_command
+    target: guest
+    command: 'sudo /usr/libexec/podman/quadlet -dryrun 2>/dev/null | grep -x "SourcePath=/etc/containers/systemd/.*alpha.container"; sudo /usr/libexec/podman/quadlet -dryrun 2>/dev/null | grep -qx "SourcePath=/etc/containers/systemd/core-ops/alpha.container"'
+assertions:
+  - assertion_id: place-foreign-units-succeeded
+    assertion_type: step_exit_code_is
+    target: place-foreign-units
+    expected_state: "0"
+    failure_message: The foreign guest.service and alpha.service could not be started.
+  - assertion_id: init-succeeded
+    assertion_type: step_exit_code_is
+    target: init
+    expected_state: "0"
+    failure_message: Init of root-v1 did not exit successfully.
+  - assertion_id: apply-without-adopt-failed
+    assertion_type: step_exit_code_is
+    target: apply-without-adopt
+    expected_state: "1"
+    failure_message: An apply with a shadowed artifact did not fail.
+  - assertion_id: apply-without-adopt-blocked
+    assertion_type: step_stdout_contains
+    target: apply-without-adopt
+    expected_state: "shadowed by /etc/containers/systemd/alpha.container; rerun with --adopt"
+    failure_message: The apply without --adopt did not report alpha.container blocked by the foreign file.
+  - assertion_id: blocked-state
+    assertion_type: step_exit_code_is
+    target: blocked-state
+    expected_state: "0"
+    failure_message: The apply without --adopt touched the foreign alpha.container, wrote into core-ops/, or disturbed guest.service.
+  - assertion_id: apply-with-adopt-succeeded
+    assertion_type: step_exit_code_is
+    target: apply-with-adopt
+    expected_state: "0"
+    failure_message: The apply with --adopt did not converge.
+  - assertion_id: apply-with-adopt-adopted
+    assertion_type: step_stdout_contains
+    target: apply-with-adopt
+    expected_state: "adopted from /etc/containers/systemd/alpha.container"
+    failure_message: The apply with --adopt did not report the adoption.
+  - assertion_id: adopted-state
+    assertion_type: step_exit_code_is
+    target: adopted-state
+    expected_state: "0"
+    failure_message: After the apply with --adopt, alpha.container was not moved into core-ops/, alpha.service was not active, or guest.service or its file was disturbed.
+  - assertion_id: generator-source
+    assertion_type: step_exit_code_is
+    target: generator-source
+    expected_state: "0"
+    failure_message: Podman's generator did not load alpha.container from /etc/containers/systemd/core-ops/.

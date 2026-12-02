@@ -50,7 +50,7 @@ fn apply_executes_unit_lifecycle_actions() {
     std::env::set_var("PATH", new_path);
     let _guard = PathGuard { previous: old_path };
 
-    let quadlet_dir = temp.join("quadlets");
+    let quadlet_dir = temp.join("quadlets").join("core-ops");
     fs::create_dir_all(&quadlet_dir).expect("quadlet dir");
 
     let workload = Workload {
@@ -99,7 +99,7 @@ fn apply_preserves_start_restart_order() {
     std::env::set_var("PATH", new_path);
     let _guard = PathGuard { previous: old_path };
 
-    let quadlet_dir = temp.join("quadlets");
+    let quadlet_dir = temp.join("quadlets").join("core-ops");
     fs::create_dir_all(&quadlet_dir).expect("quadlet dir");
 
     let dep = Workload {
@@ -158,7 +158,7 @@ fn apply_fails_before_writing_when_runtime_unit_target_is_invalid() {
     std::env::set_var("PATH", new_path);
     let _guard = PathGuard { previous: old_path };
 
-    let quadlet_dir = temp.join("quadlets");
+    let quadlet_dir = temp.join("quadlets").join("core-ops");
     fs::create_dir_all(&quadlet_dir).expect("quadlet dir");
 
     let workload = Workload {
@@ -229,7 +229,7 @@ struct SocketHost {
 fn socket_host(prefix: &str, service_state: &str, fail_service_start: bool) -> SocketHost {
     let root = temp_dir(prefix);
     let systemd = root.join("systemd");
-    let quadlets = root.join("quadlets");
+    let quadlets = root.join("quadlets").join("core-ops");
     fs::create_dir_all(&systemd).expect("systemd dir");
     fs::create_dir_all(&quadlets).expect("quadlet dir");
     fs::write(systemd.join("traefik.socket"), format!("{MARKER}{TRAEFIK_V1}")).expect("socket");
@@ -472,7 +472,7 @@ const FETCH_TIMER: &str = "[Timer]\nOnActiveSec=1d\nUnit=site-fetch.service\n\n[
 fn on_demand_host(prefix: &str, fetch_state: [&str; 3]) -> SocketHost {
     let root = temp_dir(prefix);
     let systemd = root.join("systemd");
-    let quadlets = root.join("quadlets");
+    let quadlets = root.join("quadlets").join("core-ops");
     fs::create_dir_all(&systemd).expect("systemd dir");
     fs::create_dir_all(&quadlets).expect("quadlet dir");
     let log_path = root.join("systemctl.log");
@@ -648,7 +648,7 @@ fn live_apply_starts_the_timer_but_never_its_on_demand_service() {
 fn native_host(prefix: &str, states: &[(&str, &str, &str)], fail: Option<&str>) -> SocketHost {
     let root = temp_dir(prefix);
     let systemd = root.join("systemd");
-    let quadlets = root.join("quadlets");
+    let quadlets = root.join("quadlets").join("core-ops");
     fs::create_dir_all(&systemd).expect("systemd dir");
     fs::create_dir_all(&quadlets).expect("quadlet dir");
     let log_path = root.join("systemctl.log");

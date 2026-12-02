@@ -63,6 +63,7 @@ fn invalid_mount_is_reported_as_blocked() {
         template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
+        foreign: Default::default(),
     };
     let deps = ReconcileDependencies {
         restart_template_instances: false,
@@ -98,6 +99,7 @@ fn recovery_after_mount_becomes_reachable_converges() {
         template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
+        foreign: Default::default(),
     };
     let healthy = degraded.clone();
     let mountinfo = std::env::temp_dir().join(format!(

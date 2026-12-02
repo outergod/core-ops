@@ -17,7 +17,10 @@ fn run_explain(example_slug: &str, object: &str) -> std::process::Output {
     let example_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("examples")
         .join(example_slug);
-    let quadlet_dir = tempfile::TempDir::new().expect("tempdir").keep();
+    let quadlet_dir = tempfile::TempDir::new()
+        .expect("tempdir")
+        .keep()
+        .join("core-ops");
     coreops()
         .arg("explain")
         .arg("--source-repo")
@@ -98,7 +101,8 @@ fn stateless_explain_output_is_unaffected_by_prior_initd_state() {
     use core_ops::io::state::persist_success_state;
 
     let example_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/01-caddy-whoami");
-    let quadlet_dir = tempfile::TempDir::new().expect("quadlet tempdir");
+    let quadlet_dir_parent = tempfile::TempDir::new().expect("quadlet tempdir");
+    let quadlet_dir = quadlet_dir_parent.path().join("core-ops");
 
     // (1) Run stateless explain with `CORE_OPS_STATE_FILE` pointing at
     //     a populated init'd state file from an unrelated repository.
@@ -118,7 +122,7 @@ fn stateless_explain_output_is_unaffected_by_prior_initd_state() {
         .arg("--host")
         .arg("example")
         .arg("--quadlet-dir")
-        .arg(quadlet_dir.path())
+        .arg(&quadlet_dir)
         .arg("container/caddy.container")
         .env("CORE_OPS_STATE_FILE", &state_file)
         .output()
@@ -140,7 +144,7 @@ fn stateless_explain_output_is_unaffected_by_prior_initd_state() {
         .arg("--host")
         .arg("example")
         .arg("--quadlet-dir")
-        .arg(quadlet_dir.path())
+        .arg(&quadlet_dir)
         .arg("container/caddy.container")
         .env("CORE_OPS_STATE_FILE", &absent_state_file)
         .output()

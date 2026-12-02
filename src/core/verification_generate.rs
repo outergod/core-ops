@@ -370,6 +370,7 @@ fn default_action_for_class(class: VerificationScenarioClass) -> VerificationCor
         mode: None,
         output_contract: None,
         force: false,
+        adopt: false,
     }
 }
 

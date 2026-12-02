@@ -98,7 +98,7 @@ fn apply_report_uses_phase_aware_human_and_machine_output() {
     std::env::set_var("PATH", new_path);
     let _guard = PathGuard { previous: old_path };
 
-    let host_quadlets = temp_dir("core_ops_host_apply_report");
+    let host_quadlets = temp_dir("core_ops_host_apply_report").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let output = apply_with_report(&core_ops::cli::apply::ApplyTarget::initd(repo.to_str().unwrap(), &rev, None), &host_quadlets, false, false)
@@ -141,7 +141,7 @@ fn apply_report_only_narrates_phases_in_verbose_mode() {
     std::env::set_var("PATH", new_path);
     let _guard = PathGuard { previous: old_path };
 
-    let host_quadlets = temp_dir("core_ops_host_apply_narration");
+    let host_quadlets = temp_dir("core_ops_host_apply_narration").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let output = apply_with_report(&core_ops::cli::apply::ApplyTarget::initd(repo.to_str().unwrap(), &rev, None), &host_quadlets, false, false)
@@ -193,7 +193,7 @@ fn apply_report_distinguishes_first_run_and_recovery_headers() {
     std::env::set_var("PATH", new_path);
     let _guard = PathGuard { previous: old_path };
 
-    let first_run_quadlets = temp_dir("core_ops_host_apply_first_run");
+    let first_run_quadlets = temp_dir("core_ops_host_apply_first_run").join("core-ops");
     fs::create_dir_all(&first_run_quadlets).expect("create host quadlets");
     let first_run_output = apply_with_report(
         &core_ops::cli::apply::ApplyTarget::initd(repo.to_str().unwrap(), &rev, None),
@@ -204,7 +204,7 @@ fn apply_report_distinguishes_first_run_and_recovery_headers() {
     .expect("first run apply report");
     assert!(first_run_output.human_report.contains("(first run)"));
 
-    let recovery_quadlets = temp_dir("core_ops_host_apply_recovery");
+    let recovery_quadlets = temp_dir("core_ops_host_apply_recovery").join("core-ops");
     fs::create_dir_all(&recovery_quadlets).expect("create recovery quadlets");
     fs::write(
         recovery_quadlets.join("alpha.container"),
@@ -241,6 +241,7 @@ fn apply_report_surfaces_verification_failures_for_unchanged_objects() {
             reason: "no change".to_string(),
             dependency_context: Vec::new(),
             semantic_diff: Default::default(),
+            notes: Vec::new(),
         }],
         drift_records: vec![StructuredDriftRecord {
             object_id: "frontend.container".to_string(),
@@ -319,6 +320,7 @@ fn stateless_run_display_state_omits_first_run_and_recovery_suffixes() {
             reason: "actual state diverged from desired snapshot".to_string(),
             dependency_context: Vec::new(),
             semantic_diff: Default::default(),
+            notes: Vec::new(),
         }],
         drift_records: Vec::new(),
         graph: SemanticDependencyGraph {
@@ -365,7 +367,7 @@ fn apply_streaming_report_emits_progress_then_terminal_lines() {
     std::env::set_var("PATH", new_path);
     let _guard = PathGuard { previous: old_path };
 
-    let host_quadlets = temp_dir("core_ops_host_apply_streaming");
+    let host_quadlets = temp_dir("core_ops_host_apply_streaming").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let mut transcript = String::new();
@@ -408,7 +410,7 @@ fn apply_report_fails_when_persisted_state_path_is_unreadable() {
     std::env::set_var("PATH", new_path);
     let _guard = PathGuard { previous: old_path };
 
-    let host_quadlets = temp_dir("core_ops_host_apply_unreadable_state");
+    let host_quadlets = temp_dir("core_ops_host_apply_unreadable_state").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let state_dir = temp_dir("core_ops_state_apply_unreadable_state");
@@ -450,6 +452,7 @@ fn apply_report_renders_recovery_actions_as_recovered() {
             reason: "runtime reconciliation required: unit not active: failed".to_string(),
             dependency_context: Vec::new(),
             semantic_diff: Default::default(),
+            notes: Vec::new(),
         }],
         drift_records: vec![StructuredDriftRecord {
             object_id: "frontend.container".to_string(),
@@ -515,6 +518,7 @@ fn apply_report_hides_unchanged_prerequisites_for_recovery_actions_by_default() 
                 reason: "no change".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -524,6 +528,7 @@ fn apply_report_hides_unchanged_prerequisites_for_recovery_actions_by_default() 
                 reason: "no change".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -533,6 +538,7 @@ fn apply_report_hides_unchanged_prerequisites_for_recovery_actions_by_default() 
                 reason: "no change".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -546,6 +552,7 @@ fn apply_report_hides_unchanged_prerequisites_for_recovery_actions_by_default() 
                     "frontend-data.volume".to_string(),
                 ],
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
         ],
         drift_records: vec![StructuredDriftRecord {
@@ -643,6 +650,7 @@ fn apply_header_renders_requested_ref_secondarily_when_meaningful() {
             reason: "no change".to_string(),
             dependency_context: Vec::new(),
             semantic_diff: Default::default(),
+            notes: Vec::new(),
         }],
         drift_records: Vec::new(),
         graph: SemanticDependencyGraph {
@@ -693,6 +701,7 @@ fn apply_streaming_failure_omits_bare_systemd_error_stub() {
             reason: "actual state diverged".to_string(),
             dependency_context: Vec::new(),
             semantic_diff: Default::default(),
+            notes: Vec::new(),
         }],
         drift_records: Vec::new(),
         graph: SemanticDependencyGraph {
@@ -740,6 +749,7 @@ fn apply_interactive_started_event_uses_spinner_line_without_dependency_block() 
                 reason: "actual state diverged".to_string(),
                 dependency_context: vec!["network/frontend.network".to_string()],
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -749,6 +759,7 @@ fn apply_interactive_started_event_uses_spinner_line_without_dependency_block() 
                 reason: "matches desired state".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
         ],
         drift_records: Vec::new(),
@@ -812,6 +823,7 @@ fn apply_interactive_finish_event_starts_on_a_new_line_before_summary() {
             reason: "missing from actual state".to_string(),
             dependency_context: Vec::new(),
             semantic_diff: Default::default(),
+            notes: Vec::new(),
         }],
         drift_records: Vec::new(),
         graph: SemanticDependencyGraph {
@@ -865,6 +877,7 @@ fn result_view_preserves_plan_and_apply_continuity() {
                 )]
                 .into_iter()
                 .collect(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -874,6 +887,7 @@ fn result_view_preserves_plan_and_apply_continuity() {
                 reason: "runtime reconciliation required: unit not active: Failed".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
         ],
         drift_records: vec![StructuredDriftRecord {
@@ -959,6 +973,7 @@ fn structured_apply_events_can_be_replayed_into_humane_output() {
             reason: "actual state diverged from desired snapshot".to_string(),
             dependency_context: Vec::new(),
             semantic_diff: Default::default(),
+            notes: Vec::new(),
         }],
         drift_records: Vec::new(),
         graph: SemanticDependencyGraph {
@@ -1007,6 +1022,7 @@ fn apply_report_marks_recover_as_failed_when_convergence_failed_actions_use_runt
             reason: "runtime reconciliation required: unit not active: Failed".to_string(),
             dependency_context: Vec::new(),
             semantic_diff: Default::default(),
+            notes: Vec::new(),
         }],
         drift_records: vec![StructuredDriftRecord {
             object_id: "frontend.container".to_string(),
@@ -1071,6 +1087,7 @@ fn apply_summary_pluralizes_create_counts_consistently() {
                 reason: "missing from actual state".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -1080,6 +1097,7 @@ fn apply_summary_pluralizes_create_counts_consistently() {
                 reason: "missing from actual state".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
         ],
         drift_records: Vec::new(),
@@ -1140,6 +1158,7 @@ fn apply_output_humane_and_json_preserve_same_semantics() {
                 reason: "missing from actual state".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -1149,6 +1168,7 @@ fn apply_output_humane_and_json_preserve_same_semantics() {
                 reason: "no change".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
         ],
         drift_records: vec![StructuredDriftRecord {
@@ -1327,6 +1347,7 @@ fn template_entry_plan(classification: DeterministicActionClass) -> Deterministi
             semantic_diff: Default::default(),
             template_instances: Vec::new(),
             activated_service: None,
+            notes: Vec::new(),
         }],
         drift_records: Vec::new(),
         graph: SemanticDependencyGraph {
@@ -1354,7 +1375,7 @@ fn stub_systemctl(prefix: &str, fail_restart: bool) -> StubbedSystemctl {
     write_template_systemctl_stub(&dir, &log_path, fail_restart);
     let old_path = std::env::var("PATH").unwrap_or_default();
     std::env::set_var("PATH", format!("{}:{}", dir.display(), old_path));
-    let quadlets = dir.join("quadlets");
+    let quadlets = dir.join("quadlets").join("core-ops");
     fs::create_dir_all(&quadlets).expect("quadlets");
     StubbedSystemctl {
         _guard: PathGuard { previous: old_path },

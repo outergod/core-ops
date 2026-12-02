@@ -78,7 +78,7 @@ fn destinations_from_state(state: &core_ops::core::types::DesiredState) -> Vec<S
             | core_ops::core::types::QuadletType::Volume
             | core_ops::core::types::QuadletType::Network
             | core_ops::core::types::QuadletType::Pod => {
-                format!("/etc/containers/systemd/{}", workload.systemd_unit_name)
+                format!("/etc/containers/systemd/core-ops/{}", workload.systemd_unit_name)
             }
             core_ops::core::types::QuadletType::Socket
             | core_ops::core::types::QuadletType::Mount

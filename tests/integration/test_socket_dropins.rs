@@ -33,7 +33,7 @@ fn socket_dropin_workload(name: &str, contents: &str) -> Workload {
 #[test]
 fn observed_state_ignores_unmanaged_socket_dropins() {
     let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
-    let quadlet_dir = temp_dir("core_ops_socket_dropins_quadlets");
+    let quadlet_dir = temp_dir("core_ops_socket_dropins_quadlets").join("core-ops");
     std::fs::create_dir_all(&quadlet_dir).expect("create quadlet dir");
 
     let systemd_dir = temp_dir("core_ops_socket_dropins_systemd");
@@ -92,7 +92,7 @@ fn observe_with_stub(
     sockets: Vec<Workload>,
     active_unit: &str,
 ) -> (DesiredState, core_ops::core::types::ObservedState, String) {
-    let quadlet_dir = temp_dir(&format!("{prefix}_quadlets"));
+    let quadlet_dir = temp_dir(&format!("{prefix}_quadlets")).join("core-ops");
     std::fs::create_dir_all(&quadlet_dir).expect("create quadlet dir");
     let systemd_dir = temp_dir(&format!("{prefix}_systemd"));
     std::fs::create_dir_all(&systemd_dir).expect("create systemd dir");

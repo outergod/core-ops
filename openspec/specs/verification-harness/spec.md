@@ -111,7 +111,7 @@ A scenario SHALL be a YAML document with `scenario_id`, `title`, `description`, 
 - **THEN** it parses with profile `single-blessed-vm`, source `accepted` and class `idempotency`
 
 ### Requirement: Scenario validation
-Loading a scenario SHALL fail with a validation error when `scenario_id`, `behavioral_claim`, `rationale` or `fixtures.revision_under_test` is blank, when `steps`, `assertions` or `scenario_classes` is empty, or when `repository_evolution` is declared with no `revisions`.
+Loading a scenario SHALL fail with a validation error when `scenario_id`, `behavioral_claim`, `rationale` or `fixtures.revision_under_test` is blank, when `steps`, `assertions` or `scenario_classes` is empty, when `repository_evolution` is declared with no `revisions`, or when a step's `expected_exit_behavior` is neither `success` nor `failure`.
 
 #### Scenario: Scenario without assertions
 - **WHEN** a scenario declares steps but an empty `assertions` list
@@ -120,6 +120,10 @@ Loading a scenario SHALL fail with a validation error when `scenario_id`, `behav
 #### Scenario: Scenario without rationale
 - **WHEN** a scenario has an empty `rationale`
 - **THEN** loading fails with `rationale must be present`
+
+#### Scenario: Unknown expected exit behavior
+- **WHEN** a step declares `expected_exit_behavior: maybe`
+- **THEN** loading fails with `step `<step_id>` has unsupported expected_exit_behavior `maybe``
 
 ### Requirement: Step and assertion reference validation
 Scenario validation SHALL reject a `coreops_action` step without `action`, a `guest_command` or `mutate_state` step without `command`, an assertion whose `assertion_type` is not supported, and a step-targeted assertion whose `target` names no declared step.
@@ -189,7 +193,7 @@ The harness SHALL provision the guest and acquire readiness before the first ste
 - **THEN** the step passes with `booted <guest>` once the guest is ready
 
 ### Requirement: Structured core-ops actions
-A `coreops_action` step SHALL render its `action` (`init`, `plan`, `apply`, `explain`, `status` or `agent`) into a `sudo <core-ops> <action>` command. `init` SHALL pass the repository (`fixture` meaning the materialized fixture), the revision and `--force` when set. `plan`, `apply`, `explain` and `agent` SHALL pass `--host` when set and `--quadlet-dir /etc/containers/systemd --systemd-unit-dir /etc/systemd/system`. `status` SHALL take no arguments.
+A `coreops_action` step SHALL render its `action` (`init`, `plan`, `apply`, `explain`, `status` or `agent`) into a `sudo <core-ops> <action>` command. `init` SHALL pass the repository (`fixture` meaning the materialized fixture), the revision and `--force` when set. `plan`, `apply`, `explain` and `agent` SHALL pass `--host` when set and `--quadlet-dir /etc/containers/systemd/core-ops --systemd-unit-dir /etc/systemd/system`. `status` SHALL take no arguments.
 
 #### Scenario: Init from fixture
 - **WHEN** an `init` action declares `repository_source: fixture` and `revision: demo-uat-v2`
@@ -595,3 +599,17 @@ The harness SHALL read a guest command's stdout and stderr while the command run
 #### Scenario: Large output
 - **WHEN** a `guest_command` step prints 1 MiB and exits `0` within its timeout
 - **THEN** the step passes and its full stdout is recorded
+
+### Requirement: Adoption in actions
+A `plan` or `apply` action that sets `adopt: true` SHALL also pass `--adopt`.
+
+#### Scenario: Apply with adoption
+- **WHEN** an `apply` action declares `host: test-vm` and `adopt: true`
+- **THEN** the guest runs `sudo <core-ops> apply --host test-vm --quadlet-dir /etc/containers/systemd/core-ops --systemd-unit-dir /etc/systemd/system --adopt`
+
+### Requirement: Expected step failure
+A `guest_command`, `mutate_state` or `coreops_action` step that declares `expected_exit_behavior: failure` SHALL pass when its command exits non-zero and fail when it exits `0`. `expected_exit_behavior: success` is the default.
+
+#### Scenario: Expected failure
+- **WHEN** a `coreops_action` step declares `expected_exit_behavior: failure` and its command exits `1`
+- **THEN** the step status is `passed` with exit code `1` recorded

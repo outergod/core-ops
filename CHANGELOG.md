@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on Keep a Changelog, and this project uses semantic
 versioning for public release policy decisions.
 
+## [5.0.0] - 2026-12-02
+
+### Changed
+
+- Native unit files (`.socket`, `.timer` and others) in the Quadlet directory are no longer read as managed state, so they can no longer shadow the real unit of the same name; two Quadlet files with the same unit name now fail planning.
+- core-ops now owns only its managed Quadlet root (`/etc/containers/systemd/core-ops/` by default) and never touches Quadlet files outside it; files written by earlier releases are adopted into it.
+
 ## [4.1.0] - 2026-11-30
 
 ### Changed

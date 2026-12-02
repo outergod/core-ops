@@ -108,7 +108,7 @@ fn agent_detached_state_returns_detached_exit_with_revision() {
 
     let config = AgentConfig {
         restart_template_instances: false,
-        quadlet_dir: PathBuf::from("/etc/containers/systemd"),
+        quadlet_dir: PathBuf::from("/etc/containers/systemd/core-ops"),
         audit_dir: None,
         state_file: Some(path.clone()),
         reload_systemd: false,
@@ -135,7 +135,7 @@ fn agent_detached_state_does_not_modify_reconciliation() {
 
     let config = AgentConfig {
         restart_template_instances: false,
-        quadlet_dir: PathBuf::from("/etc/containers/systemd"),
+        quadlet_dir: PathBuf::from("/etc/containers/systemd/core-ops"),
         audit_dir: None,
         state_file: Some(path.clone()),
         reload_systemd: false,
