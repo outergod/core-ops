@@ -157,7 +157,7 @@ fn rollback_from_converged_sets_detached_flag() {
     let state_path = tmp.join("status.json");
     let _state_guard = EnvGuard::set(STATE_FILE_ENV, &state_path);
 
-    let quadlet_dir = tmp.join("quadlets");
+    let quadlet_dir = tmp.join("quadlets").join("core-ops");
     fs::create_dir_all(&quadlet_dir).expect("quadlet dir");
 
     // Apply at rev2 to create a converged + retained snapshot state
@@ -254,7 +254,7 @@ fn rollback_sets_detached_flag_even_when_already_detached() {
     let state_path = tmp.join("status.json");
     let _state_guard = EnvGuard::set(STATE_FILE_ENV, &state_path);
 
-    let quadlet_dir = tmp.join("quadlets");
+    let quadlet_dir = tmp.join("quadlets").join("core-ops");
     fs::create_dir_all(&quadlet_dir).expect("quadlet dir");
 
     // Apply at rev2 to build retained snapshots

@@ -185,6 +185,9 @@ pub struct VerificationCoreOpsAction {
     pub output_contract: Option<String>,
     #[serde(default)]
     pub force: bool,
+    /// `plan`/`apply --adopt` (quadlet-artifacts/Adoption of top-level files).
+    #[serde(default)]
+    pub adopt: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -441,6 +444,9 @@ pub struct VerificationPlannedStep {
     pub effective_timeout: String,
     #[serde(default)]
     pub command_or_action: Option<String>,
+    /// The step passes on a non-zero exit (`expected_exit_behavior: failure`).
+    #[serde(default)]
+    pub expects_failure: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -594,7 +600,7 @@ impl VerificationScenarioDefinition {
         let default_bindings = VerificationRuntimeBindings {
             repo_path: self.fixtures.repo_fixture.clone(),
             core_ops_binary: "core-ops".to_string(),
-            quadlet_dir: "/etc/containers/systemd".to_string(),
+            quadlet_dir: crate::io::quadlet::DEFAULT_QUADLET_DIR.to_string(),
             systemd_unit_dir: "/etc/systemd/system".to_string(),
             state_file: "/var/lib/core-ops/status.json".to_string(),
         };
@@ -732,6 +738,14 @@ pub fn validate_scenario_definition(
                 }
             }
             VerificationStepType::Boot | VerificationStepType::WaitReady | VerificationStepType::Reboot => {}
+        }
+        if let Some(behavior) = step.expected_exit_behavior.as_deref() {
+            if !matches!(behavior, "success" | "failure") {
+                return validation_error(format!(
+                    "step `{}` has unsupported expected_exit_behavior `{}`",
+                    step.step_id, behavior
+                ));
+            }
         }
     }
 
@@ -889,6 +903,9 @@ fn render_coreops_action(
             command.push_str(&bindings.quadlet_dir);
             command.push_str(" --systemd-unit-dir ");
             command.push_str(&bindings.systemd_unit_dir);
+            if action.adopt {
+                command.push_str(" --adopt");
+            }
             append_interface_flags(&mut command, action, true, true);
         }
         VerificationCoreOpsActionKind::Explain => {

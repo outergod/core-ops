@@ -81,7 +81,7 @@ fn agent_runs_once_with_service_config() {
     std::env::set_var("PATH", new_path);
     let _guard = PathGuard { previous: old_path };
 
-    let quadlet_dir = temp.join("quadlets");
+    let quadlet_dir = temp.join("quadlets").join("core-ops");
     fs::create_dir_all(&quadlet_dir).expect("quadlet dir");
 
     let state_file = temp.join("status.json");
@@ -116,6 +116,26 @@ impl Drop for PathGuard {
     fn drop(&mut self) {
         std::env::set_var("PATH", &self.previous);
     }
+}
+
+// ---- host-agent/Agent Configuration ----
+
+#[test]
+fn agent_quadlet_dir_defaults_to_managed_root() {
+    use core_ops::cli::agent::resolve_quadlet_dir;
+    use std::path::PathBuf;
+    assert_eq!(
+        resolve_quadlet_dir(None, None),
+        PathBuf::from("/etc/containers/systemd/core-ops")
+    );
+    assert_eq!(
+        resolve_quadlet_dir(None, Some("/srv/quadlets".into())),
+        PathBuf::from("/srv/quadlets")
+    );
+    assert_eq!(
+        resolve_quadlet_dir(Some("/tmp/q".into()), Some("/srv/quadlets".into())),
+        PathBuf::from("/tmp/q")
+    );
 }
 
 // ---- host-agent/Agent template instance restart opt-in ----

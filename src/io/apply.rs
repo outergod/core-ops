@@ -5,7 +5,9 @@ use crate::core::types::{
     DesiredState, MountDeclaration, PlanAction, PlanActionType, QuadletType, ReconciliationPlan,
     Workload,
 };
-use crate::core::planner::{SOCKET_SERVICE_PRECONDITION, TEMPLATE_INSTANCE_PRECONDITION};
+use crate::core::planner::{
+    ENTRY_PRECONDITION, SOCKET_SERVICE_PRECONDITION, TEMPLATE_INSTANCE_PRECONDITION,
+};
 use crate::core::unit::{is_template_unit_file, systemd_unit_for_quadlet_file};
 use crate::io::systemd::systemd_unit_dir;
 
@@ -99,8 +101,8 @@ pub fn apply_plan_with_desired_and_events<F>(
 where
     F: FnMut(ApplyObjectEvent),
 {
-    if !quadlet_dir.exists() {
-        return Err(ApplyError::MissingQuadletDir(quadlet_dir.to_path_buf()));
+    if let Some(parent) = crate::io::quadlet::missing_quadlet_dir_parent(quadlet_dir) {
+        return Err(ApplyError::MissingQuadletDir(parent));
     }
 
     validate_runtime_unit_targets(plan, &desired.workloads, quadlet_dir)?;
@@ -159,8 +161,9 @@ where
                 emit_completed_if_done(&action.target, &mut remaining_steps, &mut emit);
             }
             PlanActionType::RemoveQuadlet => {
+                let event_target = event_target(action);
                 emit_started(
-                    &action.target,
+                    event_target,
                     &mut started_targets,
                     &remaining_steps,
                     &mut emit,
@@ -174,7 +177,7 @@ where
                                 target_path
                             ));
                             emit(ApplyObjectEvent::Failed {
-                                target: action.target.clone(),
+                                target: event_target.to_string(),
                                 error: err.to_string(),
                             });
                             return Err(err);
@@ -194,7 +197,9 @@ where
                     } else {
                         return Err(ApplyError::MissingWorkload(action.target.clone()));
                     }
-                } else if action.target.starts_with("/etc/") {
+                } else if Path::new(&action.target).is_absolute() {
+                    // Config payloads, and the top-level file of an adopted
+                    // artifact or leftover, are named by their host path.
                     let path = PathBuf::from(&action.target);
                     if path.exists() {
                         fs::remove_file(&path)?;
@@ -233,7 +238,7 @@ where
                         return Err(ApplyError::MissingWorkload(action.target.clone()));
                     }
                 }
-                emit_completed_if_done(&action.target, &mut remaining_steps, &mut emit);
+                emit_completed_if_done(event_target, &mut remaining_steps, &mut emit);
             }
             PlanActionType::EnableUnit | PlanActionType::DisableUnit => {
                 // unit-activation/Native unit enable and disable lifecycle:
@@ -376,7 +381,11 @@ fn remaining_step_counts(plan: &ReconciliationPlan) -> std::collections::BTreeMa
 /// carries it (operator-output/Apply attributes activated service steps to
 /// the socket), every other action to its own target.
 fn event_target(action: &PlanAction) -> &str {
-    template_of_instance_action(action)
+    action
+        .preconditions
+        .iter()
+        .find_map(|condition| condition.strip_prefix(ENTRY_PRECONDITION))
+        .or_else(|| template_of_instance_action(action))
         .or_else(|| socket_entry_of_service_action(action))
         .unwrap_or(&action.target)
 }
@@ -705,12 +714,14 @@ fn unit_name_for_start_stop(
         return Ok(target.to_string());
     }
 
-    for entry in fs::read_dir(quadlet_dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        if let Some(file_name) = path.file_name().and_then(|name| name.to_str()) {
-            if file_name == target || file_name.starts_with(&format!("{target}.")) {
-                return Ok(systemd_unit_for_quadlet_file(file_name));
+    if quadlet_dir.is_dir() {
+        for entry in fs::read_dir(quadlet_dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if let Some(file_name) = path.file_name().and_then(|name| name.to_str()) {
+                if file_name == target || file_name.starts_with(&format!("{target}.")) {
+                    return Ok(systemd_unit_for_quadlet_file(file_name));
+                }
             }
         }
     }
@@ -734,7 +745,7 @@ mod tests {
         // still resolve to systemd_unit_dir, otherwise RemoveQuadlet
         // tries to delete from quadlet_dir and silently no-ops.
         let _scope = ScopedEnv::set(SYSTEMD_UNIT_DIR_ENV, "/etc/systemd/system");
-        let quadlet_dir = Path::new("/etc/containers/systemd");
+        let quadlet_dir = Path::new(crate::io::quadlet::DEFAULT_QUADLET_DIR);
         for unit in ["backup.timer", "readiness.target", "inbox.path", "cleanup.service"] {
             assert_eq!(
                 target_dir_for_name(quadlet_dir, unit),

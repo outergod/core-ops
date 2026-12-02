@@ -10,7 +10,8 @@ use crate::cli::report::{
 use crate::core::errors::CoreError;
 use crate::core::evaluate::build_desired_snapshot_from_state;
 use crate::core::planner::{
-    annotate_activated_services, annotate_template_instances, template_instance_dispositions,
+    annotate_activated_services, annotate_foreign_quadlets, annotate_template_instances,
+    template_instance_dispositions,
 };
 use crate::core::reconcile::{
     normalize_verification_results_for_desired, reconcile_apply, reconcile_apply_with_retry,
@@ -25,7 +26,10 @@ use crate::core::verify::verify_state;
 use crate::io::apply::{
     apply_plan_with_desired, apply_plan_with_desired_and_events, ApplyObjectEvent,
 };
-use crate::io::observed::{build_observed_snapshot, read_observed_state};
+use crate::io::observed::{
+    build_observed_snapshot, read_observed_state, read_observed_state_with_ownership,
+    QuadletOwnership,
+};
 use crate::io::repo::load_desired_state;
 use crate::io::state::{
     latest_retained_snapshot_for_scope, persist_finished_state, persist_in_progress_state,
@@ -92,9 +96,11 @@ pub enum ApplyTarget {
         repo_source: String,
         revision: String,
         state_path: Option<std::path::PathBuf>,
+        adopt: bool,
     },
     Stateless {
         source: crate::io::source_ref::StatelessSource,
+        adopt: bool,
     },
 }
 
@@ -108,11 +114,56 @@ impl ApplyTarget {
             repo_source: repo_source.into(),
             revision: revision.into(),
             state_path,
+            adopt: false,
         }
     }
 
     pub fn stateless(source: crate::io::source_ref::StatelessSource) -> Self {
-        Self::Stateless { source }
+        Self::Stateless {
+            source,
+            adopt: false,
+        }
+    }
+
+    /// Adopt foreign top-level Quadlet files that shadow desired artifacts
+    /// (`apply --adopt`, quadlet-artifacts/Adoption of top-level files).
+    pub fn with_adopt(mut self, value: bool) -> Self {
+        match &mut self {
+            Self::Initd { adopt, .. } | Self::Stateless { adopt, .. } => *adopt = value,
+        }
+        self
+    }
+
+    fn adopt(&self) -> bool {
+        match self {
+            Self::Initd { adopt, .. } | Self::Stateless { adopt, .. } => *adopt,
+        }
+    }
+
+    /// The baseline and `--adopt` decide which top-level files core-ops may
+    /// take over. Stateless runs have no baseline (reconciliation/Last-applied
+    /// baseline), even when a default state file exists.
+    fn quadlet_ownership(&self) -> Result<QuadletOwnership, CoreError> {
+        let baseline = if self.is_stateless() {
+            None
+        } else {
+            Some(
+                last_applied_snapshot_for_scope(self.state_path(), &host_scope_id())?
+                    .map(|retained| {
+                        retained
+                            .snapshot
+                            .objects
+                            .into_iter()
+                            .map(|object| object.object_id)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            )
+        };
+        Ok(QuadletOwnership {
+            baseline,
+            adopt: self.adopt(),
+        })
     }
 
     pub fn state_path(&self) -> Option<&Path> {
@@ -132,7 +183,7 @@ impl ApplyTarget {
     pub fn repo_source_for_record(&self) -> &str {
         match self {
             Self::Initd { repo_source, .. } => repo_source,
-            Self::Stateless { source } => &source.requested_repository,
+            Self::Stateless { source, .. } => &source.requested_repository,
         }
     }
 
@@ -142,7 +193,7 @@ impl ApplyTarget {
     pub fn revision_for_record(&self) -> &str {
         match self {
             Self::Initd { revision, .. } => revision,
-            Self::Stateless { source } => &source.requested_ref,
+            Self::Stateless { source, .. } => &source.requested_ref,
         }
     }
 
@@ -155,7 +206,7 @@ impl ApplyTarget {
                 revision,
                 ..
             } => load_desired_state(repo_source, revision).map_err(map_plan_error),
-            Self::Stateless { source } => crate::io::repo::load_desired_state_from_path(
+            Self::Stateless { source, .. } => crate::io::repo::load_desired_state_from_path(
                 &source.repo_path,
                 &source.requested_repository,
                 &source.requested_ref,
@@ -197,11 +248,13 @@ pub fn apply_with_report(
     reload_systemd: bool,
     restart_template_instances: bool,
 ) -> Result<ApplyReportBundle, CoreError> {
+    let ownership = target.quadlet_ownership()?;
     let deps = ReconcileDependencies {
         restart_template_instances,
         load_desired: &|| target.load_desired(),
         read_observed: &|desired| {
-            read_observed_state(quadlet_dir, Some(desired), None).map_err(map_plan_error)
+            read_observed_state_with_ownership(quadlet_dir, Some(desired), None, &ownership)
+                .map_err(map_plan_error)
         },
         apply_plan: &|plan, desired| {
             apply_plan_with_desired(plan, desired, quadlet_dir, reload_systemd)
@@ -240,6 +293,7 @@ pub fn apply_with_report(
     }
     deterministic.requested_repository = plan_result.desired.requested_repository.clone();
     deterministic.requested_ref = plan_result.desired.requested_ref.clone();
+    annotate_foreign_quadlets(&mut deterministic, &observed_before.foreign);
     deterministic.last_applied_requested_repository = last_applied_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.requested_repository.clone());
@@ -361,11 +415,13 @@ pub fn apply_with_report_streaming<F>(
 where
     F: FnMut(&str),
 {
+    let ownership = target.quadlet_ownership()?;
     let plan_deps = ReconcileDependencies {
         restart_template_instances,
         load_desired: &|| target.load_desired(),
         read_observed: &|desired| {
-            read_observed_state(quadlet_dir, Some(desired), None).map_err(map_plan_error)
+            read_observed_state_with_ownership(quadlet_dir, Some(desired), None, &ownership)
+                .map_err(map_plan_error)
         },
         apply_plan: &|_, _| Ok(()),
     };
@@ -399,6 +455,7 @@ where
     }
     deterministic.requested_repository = plan_result.desired.requested_repository.clone();
     deterministic.requested_ref = plan_result.desired.requested_ref.clone();
+    annotate_foreign_quadlets(&mut deterministic, &observed_before.foreign);
     deterministic.last_applied_requested_repository = last_applied_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.requested_repository.clone());
@@ -418,7 +475,8 @@ where
         restart_template_instances,
         load_desired: &|| target.load_desired(),
         read_observed: &|desired| {
-            read_observed_state(&stream_quadlet_dir, Some(desired), None).map_err(map_plan_error)
+            read_observed_state_with_ownership(&stream_quadlet_dir, Some(desired), None, &ownership)
+                .map_err(map_plan_error)
         },
         apply_plan: &|plan, desired| {
             apply_plan_with_desired_and_events(
@@ -571,11 +629,13 @@ pub fn apply_with_report_streaming_interactive<F>(
 where
     F: FnMut(ApplyInteractiveEvent),
 {
+    let ownership = target.quadlet_ownership()?;
     let plan_deps = ReconcileDependencies {
         restart_template_instances,
         load_desired: &|| target.load_desired(),
         read_observed: &|desired| {
-            read_observed_state(quadlet_dir, Some(desired), None).map_err(map_plan_error)
+            read_observed_state_with_ownership(quadlet_dir, Some(desired), None, &ownership)
+                .map_err(map_plan_error)
         },
         apply_plan: &|_, _| Ok(()),
     };
@@ -609,6 +669,7 @@ where
     }
     deterministic.requested_repository = plan_result.desired.requested_repository.clone();
     deterministic.requested_ref = plan_result.desired.requested_ref.clone();
+    annotate_foreign_quadlets(&mut deterministic, &observed_before.foreign);
     deterministic.last_applied_requested_repository = last_applied_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.requested_repository.clone());
@@ -628,7 +689,8 @@ where
         restart_template_instances,
         load_desired: &|| target.load_desired(),
         read_observed: &|desired| {
-            read_observed_state(&stream_quadlet_dir, Some(desired), None).map_err(map_plan_error)
+            read_observed_state_with_ownership(&stream_quadlet_dir, Some(desired), None, &ownership)
+                .map_err(map_plan_error)
         },
         apply_plan: &|plan, desired| {
             apply_plan_with_desired_and_events(
@@ -1106,12 +1168,16 @@ fn scope_id_for_observed(observed: &crate::core::types::ObservedState) -> String
         .host_info
         .as_ref()
         .map(|host| format!("host:{}", host.hostname))
-        .or_else(|| {
-            std::env::var(crate::io::repo::HOST_OVERRIDE_ENV)
-                .ok()
-                .filter(|host| !host.is_empty())
-                .map(|host| format!("host:{host}"))
-        })
+        .unwrap_or_else(host_scope_id)
+}
+
+/// Scope of the host this run manages when observed state carries no host
+/// info, which `read_observed_state` never sets.
+fn host_scope_id() -> String {
+    std::env::var(crate::io::repo::HOST_OVERRIDE_ENV)
+        .ok()
+        .filter(|host| !host.is_empty())
+        .map(|host| format!("host:{host}"))
         .or_else(default_host_scope_id)
         .unwrap_or_else(|| "scope:default".to_string())
 }

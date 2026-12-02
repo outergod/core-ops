@@ -52,7 +52,7 @@ steps:
   - step_id: container-quadlet-exists
     step_type: guest_command
     target: guest
-    command: sudo test -f /etc/containers/systemd/traefik-dnschallenge.container
+    command: sudo test -f /etc/containers/systemd/core-ops/traefik-dnschallenge.container
 assertions:
   - assertion_id: init-succeeded
     assertion_type: step_exit_code_is
@@ -88,4 +88,4 @@ assertions:
     assertion_type: step_exit_code_is
     target: container-quadlet-exists
     expected_state: "0"
-    failure_message: Expected /etc/containers/systemd/traefik-dnschallenge.container on the host. The Quadlet itself is keyed by service id (FR-005); its destination is independent of config-root.
+    failure_message: Expected /etc/containers/systemd/core-ops/traefik-dnschallenge.container on the host. The Quadlet itself is keyed by service id (FR-005); its destination is independent of config-root.

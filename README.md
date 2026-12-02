@@ -223,6 +223,30 @@ To override the quadlet directory or other defaults, use a systemd drop-in:
 systemctl edit core-ops.service
 ```
 
+### Quadlet directory ownership
+
+CoreOps writes Quadlet files only into its managed root,
+`/etc/containers/systemd/core-ops/`, and never stops, rewrites or removes a
+Quadlet file outside it. Podman's generator reads that subdirectory like the
+top level. CoreOps still scans the generator's search paths for files that
+would interfere with a managed unit:
+
+- A same-named file elsewhere shadows the managed one, so the artifact is
+  reported `blocked` with `shadowed by <path>`.
+- A foreign `<unit>.<ext>.d/` drop-in directory is reported on the plan entry
+  as `modified by drop-in <path>`.
+
+**Upgrading from releases before 5.0.0.** On a host initialized with
+`core-ops init`, the first apply after the upgrade moves every top-level file
+that an earlier release wrote into `core-ops/`. Units whose contents are
+unchanged are not restarted. Files an earlier release wrote that are no longer
+desired are removed. On a host set up by another tool, run
+`core-ops plan --adopt`, check that every same-named top-level file shows
+`adopted from <path>`, then run `core-ops apply --adopt` once. The agent never
+adopts on its own. To roll back to an earlier binary, first move the files from
+`core-ops/` back to the top level by hand, because earlier releases treat the
+subdirectory as stale.
+
 ---
 
 ## Minimal Trust Story

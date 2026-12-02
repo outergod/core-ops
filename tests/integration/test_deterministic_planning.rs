@@ -789,6 +789,7 @@ fn new_template_gets_no_recovery_start() {
         template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
+        foreign: Default::default(),
     };
     let deps = ReconcileDependencies {
         load_desired: &|| Ok(desired.clone()),

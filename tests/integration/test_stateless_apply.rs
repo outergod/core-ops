@@ -99,7 +99,7 @@ fn stateless_apply_records_path_based_provenance_in_audit_event() {
     fs::write(source.join("scratch.txt"), "wip\n").expect("scratch");
 
     let (_stub_dir, _path_guard) = install_systemctl_stub();
-    let host_quadlets = temp_dir("core_ops_stateless_apply_qdir");
+    let host_quadlets = temp_dir("core_ops_stateless_apply_qdir").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("quadlet dir");
 
     let stateless = detect_provenance(&source).expect("detect provenance");
@@ -166,7 +166,7 @@ fn stateless_apply_preserves_initd_persisted_state() {
     write_alpha_layout(&source);
 
     let (_stub_dir, _path_guard) = install_systemctl_stub();
-    let host_quadlets = temp_dir("core_ops_stateless_apply_other_qdir");
+    let host_quadlets = temp_dir("core_ops_stateless_apply_other_qdir").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("quadlet dir");
     let stateless = detect_provenance(&source).expect("detect provenance");
     let _bundle = apply_with_report(&ApplyTarget::stateless(stateless.clone()), &host_quadlets, false, false)
@@ -202,7 +202,7 @@ fn stateless_apply_provenance_shapes_match_working_tree_state() {
         let source = temp_dir("core_ops_stateless_apply_nongit");
         fs::create_dir_all(&source).expect("source dir");
         write_alpha_layout(&source);
-        let qdir = temp_dir("core_ops_stateless_apply_nongit_q");
+        let qdir = temp_dir("core_ops_stateless_apply_nongit_q").join("core-ops");
         fs::create_dir_all(&qdir).expect("qdir");
         let stateless = detect_provenance(&source).expect("detect provenance");
         assert_eq!(stateless.requested_ref, "(stateless)");
@@ -221,7 +221,7 @@ fn stateless_apply_provenance_shapes_match_working_tree_state() {
         write_alpha_layout(&source);
         let sha = git_init_commit(&source);
         assert_eq!(sha.len(), 40);
-        let qdir = temp_dir("core_ops_stateless_apply_clean_q");
+        let qdir = temp_dir("core_ops_stateless_apply_clean_q").join("core-ops");
         fs::create_dir_all(&qdir).expect("qdir");
         let stateless = detect_provenance(&source).expect("detect provenance");
         assert_eq!(stateless.requested_ref, sha);
@@ -238,7 +238,7 @@ fn stateless_apply_provenance_shapes_match_working_tree_state() {
         let _ = git_init_commit(&source);
         // Untracked file makes the tree dirty.
         fs::write(source.join("scratch.txt"), "wip\n").expect("scratch");
-        let qdir = temp_dir("core_ops_stateless_apply_dirty_q");
+        let qdir = temp_dir("core_ops_stateless_apply_dirty_q").join("core-ops");
         fs::create_dir_all(&qdir).expect("qdir");
         let stateless = detect_provenance(&source).expect("detect provenance");
         assert_eq!(stateless.requested_ref, "(stateless+dirty)");
@@ -318,7 +318,7 @@ fn stateless_apply_then_initd_plan_against_same_tree_does_not_surface_detached_s
     fs::create_dir_all(&source).expect("source dir");
     write_alpha_layout(&source);
 
-    let qdir = temp_dir("core_ops_stateless_to_initd_qdir");
+    let qdir = temp_dir("core_ops_stateless_to_initd_qdir").join("core-ops");
     fs::create_dir_all(&qdir).expect("qdir");
 
     // Stateless apply phase.

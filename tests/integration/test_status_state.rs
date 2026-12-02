@@ -247,7 +247,7 @@ fn apply_creates_state_snapshot_on_first_run_from_implicit_path() {
 
     let state_path = temp.join("status.json");
     let _state_guard = EnvGuard::set_state_file(&state_path);
-    let host_quadlets = temp.join("host_quadlets");
+    let host_quadlets = temp.join("host_quadlets").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("host quadlets");
 
     let implicit_state_path = resolve_state_file(None);
@@ -285,7 +285,7 @@ fn plan_does_not_create_state_snapshot_from_implicit_path() {
 
     let state_path = temp.join("status.json");
     let _state_guard = EnvGuard::set_state_file(&state_path);
-    let host_quadlets = temp.join("host_quadlets");
+    let host_quadlets = temp.join("host_quadlets").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("host quadlets");
 
     let deps = ReconcileDependencies {
@@ -324,7 +324,7 @@ fn apply_can_explicitly_opt_out_of_state_persistence() {
 
     let state_path = temp.join("status.json");
     let _state_guard = EnvGuard::set_state_file(&state_path);
-    let host_quadlets = temp.join("host_quadlets");
+    let host_quadlets = temp.join("host_quadlets").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("host quadlets");
 
     let output = apply_with_report(&core_ops::cli::apply::ApplyTarget::initd(repo.to_str().unwrap(), &rev, None), &host_quadlets, false, false)

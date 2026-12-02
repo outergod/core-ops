@@ -14,6 +14,7 @@ mod test_ordering;
 mod test_performance;
 mod test_plan;
 mod test_quadlet_artifacts;
+mod test_quadlet_ownership;
 mod test_quickstart_validation;
 mod test_quickstart_verification;
 mod test_reboot_recovery;

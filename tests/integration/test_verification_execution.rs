@@ -400,6 +400,7 @@ fn command_surface_assertions_cover_machine_human_agent_and_timing_interfaces() 
                 mode: Some("json".to_string()),
                 output_contract: Some("machine-readable".to_string()),
                 force: false,
+                adopt: false,
             }),
             command: None,
             legacy_command_or_action: None,
@@ -419,6 +420,7 @@ fn command_surface_assertions_cover_machine_human_agent_and_timing_interfaces() 
                 mode: Some("humane".to_string()),
                 output_contract: None,
                 force: false,
+                adopt: false,
             }),
             command: None,
             legacy_command_or_action: None,
@@ -438,6 +440,7 @@ fn command_surface_assertions_cover_machine_human_agent_and_timing_interfaces() 
                 mode: None,
                 output_contract: None,
                 force: false,
+                adopt: false,
             }),
             command: None,
             legacy_command_or_action: None,
@@ -457,6 +460,7 @@ fn command_surface_assertions_cover_machine_human_agent_and_timing_interfaces() 
                 mode: None,
                 output_contract: None,
                 force: false,
+                adopt: false,
             }),
             command: None,
             legacy_command_or_action: None,
@@ -2350,5 +2354,112 @@ fn verification_run_humane_and_json_preserve_same_outcome_semantics() {
     assert_eq!(
         json["scenario_outcomes"][0]["readiness_evidence"]["source"],
         "synthetic"
+    );
+}
+
+#[test]
+fn step_with_expected_failure_passes_on_nonzero_exit() {
+    let _env_guard = core_ops_bin_env_lock().lock().expect("env lock");
+    let mut scenario = load_scenario_definition(&fixture_path(
+        "tests/fixtures/verification/scenarios/minimal-accepted.yaml",
+    ))
+    .expect("scenario");
+    scenario.scenario_id = "expected-step-failure".to_string();
+    scenario.steps = vec![
+        VerificationScenarioStep {
+            step_id: "boot".to_string(),
+            step_type: VerificationStepType::Boot,
+            target: VerificationStepTarget::Guest,
+            action: None,
+            command: None,
+            legacy_command_or_action: None,
+            expected_exit_behavior: None,
+            timeout_override: None,
+        },
+        VerificationScenarioStep {
+            step_id: "refused".to_string(),
+            step_type: VerificationStepType::GuestCommand,
+            target: VerificationStepTarget::Guest,
+            action: None,
+            command: Some("false".to_string()),
+            legacy_command_or_action: None,
+            expected_exit_behavior: Some("failure".to_string()),
+            timeout_override: None,
+        },
+    ];
+    scenario.assertions = vec![build_assertion(
+        "refused-exit-code",
+        "step_exit_code_is",
+        "refused",
+        "1",
+        "The refused step did not exit 1.",
+    )];
+
+    let workspace = tempfile::tempdir().expect("workspace");
+    let artifacts = tempfile::tempdir().expect("artifacts");
+    let libvirt = ReadinessOutcomeLibvirtBoundary {
+        evidence: VerificationReadinessEvidence {
+            source: "serial-console".to_string(),
+            accepted_record: Some(
+                core_ops::core::verification_model::VerificationReadinessRecord {
+                    run_id: "run-current".to_string(),
+                    token: "token-current".to_string(),
+                    ip: "192.0.2.43".to_string(),
+                    hostname: None,
+                    ts: None,
+                },
+            ),
+            rejected_records: Vec::new(),
+            final_status: "accepted".to_string(),
+            failure_summary: None,
+        },
+    };
+    let guest = InfrastructureFailureGuestBoundary;
+    let collector = ArtifactCollector;
+    let context = VerificationExecutionContext {
+        workspace: workspace.path(),
+        artifacts_root: artifacts.path(),
+        libvirt: &libvirt,
+        guest_boundary: &guest,
+        artifact_boundary: &collector,
+    };
+    let temp_binary = tempfile::NamedTempFile::new().expect("temp binary");
+    std::env::set_var("CORE_OPS_VERIFY_CORE_OPS_BIN", temp_binary.path());
+
+    let view = execute_scenario(
+        &scenario,
+        VerificationRunMode::Ci,
+        "run-expected-step-failure",
+        &context,
+        false,
+        false,
+    )
+    .expect("execute");
+    std::env::remove_var("CORE_OPS_VERIFY_CORE_OPS_BIN");
+
+    assert_eq!(view.overall_outcome, VerificationRunOutcome::Passed);
+}
+
+#[test]
+fn unknown_expected_exit_behavior_is_rejected() {
+    let yaml = std::fs::read_to_string(fixture_path(
+        "tests/fixtures/verification/scenarios/minimal-accepted.yaml",
+    ))
+    .expect("fixture")
+    .replacen(
+        "step_type: boot\n",
+        "step_type: boot\n    expected_exit_behavior: maybe\n",
+        1,
+    );
+    assert!(yaml.contains("expected_exit_behavior: maybe"), "{yaml}");
+
+    let err = core_ops::core::verification_model::parse_scenario_definition(&yaml)
+        .expect_err("unknown expected_exit_behavior");
+
+    assert!(
+        err.message
+            .contains("step `boot` has unsupported expected_exit_behavior `maybe`"),
+        "{}",
+        err.message
     );
 }

@@ -29,8 +29,12 @@ When scanning the Quadlet directory, core-ops SHALL skip dotfiles and dot-direct
 ## ADDED Requirements
 
 ### Requirement: Observed unit names are unique
-When two observed files map to the same runtime unit name, planning SHALL fail with `duplicate observed unit: <unit>: <path> and <path>` before any side effect.
+When two files observed in the Quadlet directory map to the same runtime unit name, planning SHALL fail with `duplicate observed unit: <unit>: <path> and <path>` before any side effect. Files in the systemd unit directory are not compared with them.
 
 #### Scenario: Same container in two subdirectories
 - **WHEN** `/etc/containers/systemd/a/app.container` and `/etc/containers/systemd/b/app.container` both exist
 - **THEN** `core-ops plan` fails with `duplicate observed unit: app.service` naming both paths
+
+#### Scenario: Native service next to a leftover container
+- **WHEN** desired `app.service` exists in the systemd unit directory and `/etc/containers/systemd/app.container` is left over
+- **THEN** planning does not fail, and the plan removes `app.container`

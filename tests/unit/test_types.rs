@@ -46,20 +46,18 @@ fn invariants_can_be_listed_explicitly() {
 }
 
 #[test]
-fn quadlet_type_parsing_supports_socket_and_volume() {
+fn quadlet_type_parsing_supports_container_and_volume() {
     let dir = temp_dir("core_ops_unit_quadlets");
     std::fs::create_dir_all(&dir).expect("create temp dir");
     std::fs::write(dir.join("alpha.container"), "[Container]").expect("write container");
-    std::fs::write(dir.join("beta.socket"), "[Socket]").expect("write socket");
     std::fs::write(dir.join("gamma.volume"), "[Volume]").expect("write volume");
 
     let mut workloads = read_quadlet_dir(&dir).expect("read quadlet dir");
     workloads.sort_by(|a, b| a.name.cmp(&b.name));
 
-    assert_eq!(workloads.len(), 3);
+    assert_eq!(workloads.len(), 2);
     assert_eq!(workloads[0].quadlet_type, QuadletType::Container);
-    assert_eq!(workloads[1].quadlet_type, QuadletType::Socket);
-    assert_eq!(workloads[2].quadlet_type, QuadletType::Volume);
+    assert_eq!(workloads[1].quadlet_type, QuadletType::Volume);
 }
 
 #[test]

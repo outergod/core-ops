@@ -29,6 +29,7 @@ None.
 - `quadlet-artifacts`: "Quadlet directory placement", "Missing Quadlet directory fails" and "Quadlet directory ownership" move to the managed root. New requirements: "Quadlet interference scan", "Shadowed artifacts are blocked", "Foreign drop-ins are reported", "Adoption of top-level files" and "Leftovers of earlier releases".
 - `host-agent`: "Agent Configuration" gets the new default Quadlet directory.
 - `reconciliation`: "Managed ownership scope" names adoption and leftover removal as its only exceptions.
+- `verification-harness`: structured actions use the managed root and accept `adopt`, and a step can expect a non-zero exit (`expected_exit_behavior: failure`).
 
 ## Impact
 

@@ -57,6 +57,7 @@ fn repeated_failure_detection_stops_after_bounded_retry_budget() {
                     hostname: "alpha".to_string(),
                     os_id: "fedora".to_string(),
                 }),
+                foreign: Default::default(),
             })
         },
         apply_plan: &|_, _| Ok(()),

@@ -37,6 +37,12 @@ pub fn verify_state(desired: &DesiredState, observed: &ObservedState) -> Vec<Ver
         })
         .map(|workload| {
             let unit_name = systemd_unit_for_quadlet_file(&workload.systemd_unit_name);
+            // The unit runs from the shadowing file, so its state says
+            // nothing about the desired artifact (quadlet-artifacts/Shadowed
+            // artifacts are blocked).
+            if let Some(cause) = observed.foreign.blocked.get(&workload.systemd_unit_name) {
+                return failure(unit_name, &format!("blocked: {cause}"));
+            }
             if on_demand.contains(&unit_name) {
                 return verify_on_demand(unit_name, observed);
             }

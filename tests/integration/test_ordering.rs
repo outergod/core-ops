@@ -51,7 +51,7 @@ fn plan_orders_volume_before_container_before_socket() {
     write_host_yaml(&hosts, "example-host", &["triad"]);
     let rev = git_init_commit(tmp.path());
 
-    let host_quadlets = temp_dir("core_ops_host_ordering");
+    let host_quadlets = temp_dir("core_ops_host_ordering").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());

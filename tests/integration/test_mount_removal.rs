@@ -19,7 +19,7 @@ fn managed_mount_removal_fails_when_target_is_still_busy() {
     ));
     fs::create_dir_all(&temp).expect("temp dir");
     let systemd_dir = temp.join("systemd");
-    let quadlet_dir = temp.join("quadlets");
+    let quadlet_dir = temp.join("quadlets").join("core-ops");
     fs::create_dir_all(&systemd_dir).expect("systemd dir");
     fs::create_dir_all(&quadlet_dir).expect("quadlet dir");
     std::env::set_var("CORE_OPS_SYSTEMD_UNIT_DIR", &systemd_dir);

@@ -38,6 +38,16 @@ pub fn resolve_restart_instances(flag: bool, env_value: Option<&str>) -> Result<
     }
 }
 
+/// `--quadlet-dir` wins over `CORE_OPS_QUADLET_DIR`; without either, the
+/// managed Quadlet root default applies (host-agent/Agent Configuration).
+pub fn resolve_quadlet_dir(
+    flag: Option<std::path::PathBuf>,
+    env_value: Option<std::ffi::OsString>,
+) -> std::path::PathBuf {
+    flag.or_else(|| env_value.map(std::path::PathBuf::from))
+        .unwrap_or_else(|| std::path::PathBuf::from(crate::io::quadlet::DEFAULT_QUADLET_DIR))
+}
+
 #[derive(Debug)]
 pub enum AgentExitReason {
     Completed(AgentOutput),
