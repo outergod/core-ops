@@ -43,6 +43,14 @@ steps:
     step_type: guest_command
     target: guest
     command: sudo systemctl cat immich.service
+  - step_id: show-service-mount-path
+    step_type: guest_command
+    target: guest
+    command: sudo systemctl show -p RequiresMountsFor immich.service
+  - step_id: check-no-unknown-key-warning
+    step_type: guest_command
+    target: guest
+    command: '! sudo journalctl -b --no-pager | grep -q "Unknown key ''RequiresMountsFor''"'
   - step_id: check-mount-active
     step_type: guest_command
     target: guest
@@ -98,6 +106,16 @@ assertions:
     target: inspect-service-unit
     expected_state: "After=var-lib-immich-media.mount"
     failure_message: Generated service unit did not declare the expected mount ordering.
+  - assertion_id: systemd-applies-mount-path-dependency
+    assertion_type: step_stdout_contains
+    target: show-service-mount-path
+    expected_state: "/var/lib/immich/media"
+    failure_message: systemd did not apply the generated RequiresMountsFor= path dependency.
+  - assertion_id: no-unknown-key-warning
+    assertion_type: step_exit_code_is
+    target: check-no-unknown-key-warning
+    expected_state: "0"
+    failure_message: systemd logged "Unknown key 'RequiresMountsFor'" for a generated mount dependency.
   - assertion_id: mount-active-after-apply
     assertion_type: step_exit_code_is
     target: check-mount-active

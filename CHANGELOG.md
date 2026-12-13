@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on Keep a Changelog, and this project uses semantic
 versioning for public release policy decisions.
 
+## [4.1.1] - 2026-12-13
+
+### Changed
+
+- Generated mount dependencies now place `RequiresMountsFor=` in `[Unit]`, where systemd honours it, instead of `[Service]`, where it was ignored with an "Unknown key" warning; mount consumers restart once on the first apply after upgrading.
+
 ## [4.1.0] - 2026-11-30
 
 ### Changed

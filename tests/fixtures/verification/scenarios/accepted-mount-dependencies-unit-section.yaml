@@ -1,0 +1,118 @@
+scenario_id: accepted-mount-dependencies-unit-section
+title: Generated mount dependencies are honoured by systemd
+description: A consumer whose RequiresMountsFor= comes only from core-ops' generated block gets the path dependency applied by systemd, without an "Unknown key" warning.
+scenario_classes:
+  - regression_detection
+source: accepted
+behavioral_claim: core-ops renders the generated RequiresMountsFor= under [Unit], so systemd reports the mount path in the consumer's RequiresMountsFor property and logs no "Unknown key 'RequiresMountsFor'" warning.
+rationale: Regression guard for mount-dependencies-in-unit-section. Before the fix (core-ops 4.1.0 and earlier) the generated RequiresMountsFor= sat under [Service], where systemd ignored it with an "Unknown key" warning on every reload. The baseline revision authors the same misplaced line, which proves the journal check detects the warning; the second revision drops it so only the generated block remains.
+environment:
+  profile: single-blessed-vm
+fixtures:
+  repo_fixture: tests/fixtures/verification/repos/mount-unit-section-history
+  revision_under_test: unit-v2
+  repository_evolution:
+    history_fixture: tests/fixtures/verification/repos/mount-unit-section-history
+    revisions:
+      - unit-v1
+      - unit-v2
+    states:
+      - valid
+      - valid
+    transition_expectations:
+      - an authored RequiresMountsFor= under [Service] makes systemd log an Unknown key warning
+      - with only the generated block, systemd applies the path dependency without a warning
+steps:
+  - step_id: boot
+    step_type: boot
+    target: guest
+  - step_id: init-baseline
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: unit-v1
+  - step_id: apply-baseline
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: check-baseline-warning
+    step_type: guest_command
+    target: guest
+    command: sudo journalctl -b --no-pager | grep -q "Unknown key 'RequiresMountsFor'"
+  - step_id: mark-journal
+    step_type: guest_command
+    target: guest
+    command: date +%s | sudo tee /var/tmp/mount-unit-section-since && sleep 1
+  - step_id: init-generated-only
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: unit-v2
+      force: true
+  - step_id: apply-generated-only
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: show-service-mount-path
+    step_type: guest_command
+    target: guest
+    command: sudo systemctl show -p RequiresMountsFor immich.service
+  - step_id: check-no-warning-after-change
+    step_type: guest_command
+    target: guest
+    command: '! sudo journalctl --no-pager --since "@$(cat /var/tmp/mount-unit-section-since)" | grep -q "Unknown key ''RequiresMountsFor''"'
+  - step_id: check-service-active
+    step_type: guest_command
+    target: guest
+    command: sudo systemctl is-active immich.service
+assertions:
+  - assertion_id: init-baseline-succeeded
+    assertion_type: step_exit_code_is
+    target: init-baseline
+    expected_state: "0"
+    failure_message: Baseline init did not exit successfully.
+  - assertion_id: baseline-apply-converged
+    assertion_type: step_stdout_contains
+    target: apply-baseline
+    expected_state: "Outcome: converged"
+    failure_message: Baseline apply did not report converged outcome.
+  - assertion_id: baseline-warning-detected
+    assertion_type: step_exit_code_is
+    target: check-baseline-warning
+    expected_state: "0"
+    failure_message: The journal check did not detect the Unknown key warning caused by the authored [Service] RequiresMountsFor=; the regression check below would be vacuous.
+  - assertion_id: init-generated-only-succeeded
+    assertion_type: step_exit_code_is
+    target: init-generated-only
+    expected_state: "0"
+    failure_message: Second-revision init did not exit successfully.
+  - assertion_id: generated-only-apply-converged
+    assertion_type: step_stdout_contains
+    target: apply-generated-only
+    expected_state: "Outcome: converged"
+    failure_message: Second-revision apply did not report converged outcome.
+  - assertion_id: systemd-applies-generated-mount-path
+    assertion_type: step_stdout_contains
+    target: show-service-mount-path
+    expected_state: "/var/lib/immich/media"
+    failure_message: systemd did not apply the generated RequiresMountsFor= path dependency (regression check for mount-dependencies-in-unit-section).
+  - assertion_id: no-unknown-key-warning-after-change
+    assertion_type: step_exit_code_is
+    target: check-no-warning-after-change
+    expected_state: "0"
+    failure_message: systemd logged "Unknown key 'RequiresMountsFor'" for the generated mount dependency (regression check for mount-dependencies-in-unit-section).
+  - assertion_id: service-active-after-change
+    assertion_type: step_exit_code_is
+    target: check-service-active
+    expected_state: "0"
+    failure_message: Consumer service was not active after the second-revision apply.
