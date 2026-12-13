@@ -1503,3 +1503,42 @@ fn inactive_disabled_timer_keeps_its_activity_failure() {
     assert_eq!(result.status, VerificationStatus::Failure);
     assert_eq!(result.details.as_deref(), Some("unit not active: Inactive"));
 }
+
+#[test]
+fn reconcile_apply_keeps_blocked_workloads_out_of_apply() {
+    use core_ops::core::reconcile::{reconcile_apply, ReconcileDependencies};
+    use core_ops::core::types::PlanActionType;
+    use std::cell::RefCell;
+
+    let desired = desired_state(vec![workload(
+        "alpha",
+        QuadletType::Container,
+        "alpha.container",
+    )]);
+    let mut observed = observed_state(Vec::new());
+    observed.workloads = vec![workload("srv-data", QuadletType::Mount, "srv-data.mount")];
+    observed.foreign.blocked.insert(
+        "alpha.container".to_string(),
+        "shadowed by /etc/containers/systemd/alpha.container; rerun with --adopt".to_string(),
+    );
+    let applied = RefCell::new(None);
+    let deps = ReconcileDependencies {
+        restart_template_instances: false,
+        load_desired: &|| Ok(desired.clone()),
+        read_observed: &|_| Ok(observed.clone()),
+        apply_plan: &|plan, desired| {
+            *applied.borrow_mut() = Some((plan.actions.clone(), desired.workloads.clone()));
+            Ok(())
+        },
+    };
+
+    reconcile_apply(&deps).expect("reconcile");
+
+    let (actions, workloads) = applied.into_inner().expect("apply ran");
+    assert!(
+        actions.iter().any(|a| a.action_type == PlanActionType::RemoveQuadlet
+            && a.target == "srv-data.mount"),
+        "{actions:?}"
+    );
+    assert!(workloads.is_empty(), "{workloads:?}");
+}

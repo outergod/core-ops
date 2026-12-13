@@ -89,3 +89,7 @@ A Quadlet input file directly in the Quadlet directory's parent that is not desi
 #### Scenario: Dropped service from before the upgrade
 - **WHEN** the baseline lists `old.container`, no selected service provides it, and `/etc/containers/systemd/old.container` exists
 - **THEN** the plan stops `old.service`, deletes the file and reloads systemd, with the reason naming an earlier core-ops release
+
+#### Scenario: Both copies after an interrupted adoption
+- **WHEN** the baseline lists `old.container`, no selected service provides it, and both `/etc/containers/systemd/old.container` and `/etc/containers/systemd/core-ops/old.container` exist
+- **THEN** the plan stops `old.service` and deletes both files, so the top-level copy cannot bring the unit back once the baseline no longer lists it

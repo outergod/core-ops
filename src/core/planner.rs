@@ -252,6 +252,16 @@ fn apply_foreign_quadlet_actions(
             }
         }
     }
+
+    for (name, path) in &foreign.leftover_copies {
+        let remove = reporting_action(PlanActionType::RemoveQuadlet, path, name);
+        match actions.iter().position(|action| {
+            action.action_type == PlanActionType::RemoveQuadlet && &action.target == name
+        }) {
+            Some(index) => actions.insert(index + 1, remove),
+            None => actions.push(remove),
+        }
+    }
 }
 
 fn reporting_action(action_type: PlanActionType, target: &str, entry: &str) -> PlanAction {
@@ -636,6 +646,9 @@ pub fn annotate_foreign_quadlets(
         if foreign.leftovers.contains_key(name) {
             action.reason = LEFTOVER_REASON.to_string();
             action.notes.push(LEFTOVER_REASON.to_string());
+        }
+        if let Some(path) = foreign.leftover_copies.get(name) {
+            action.notes.push(format!("also removes {path}"));
         }
         for path in foreign.dropins.get(name).into_iter().flatten() {
             action.notes.push(format!("modified by drop-in {path}"));

@@ -370,14 +370,17 @@ fn resolve_foreign_quadlets(
             };
             let is_input = parse_quadlet_name(name)
                 .is_ok_and(|(_, kind)| crate::io::quadlet::is_quadlet_input(&kind));
-            if !path.is_file()
-                || !is_input
-                || desired_names.contains(name)
-                || !in_baseline(name)
-                || workloads
-                    .iter()
-                    .any(|observed| observed.systemd_unit_name == name)
+            if !path.is_file() || !is_input || desired_names.contains(name) || !in_baseline(name)
             {
+                continue;
+            }
+            if workloads
+                .iter()
+                .any(|observed| observed.systemd_unit_name == name)
+            {
+                foreign
+                    .leftover_copies
+                    .insert(name.to_string(), path.display().to_string());
                 continue;
             }
             workloads.push(crate::io::quadlet::load_quadlet_file(&path)?);

@@ -330,6 +330,30 @@ fn apply_removes_leftover_recorded_in_the_baseline() {
 }
 
 #[test]
+fn apply_removes_both_copies_left_by_an_interrupted_adoption() {
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let host = Host::new();
+    let (v1, v1_rev) = host.repo("v1", &[("alpha.container", ALPHA), ("old.container", OLD)]);
+    let (v2, v2_rev) = host.repo("v2", &[("alpha.container", ALPHA)]);
+    host.apply_initd(&v1, &v1_rev);
+    // An adoption that wrote the managed copy but stopped before removing
+    // the top-level file.
+    fs::copy(
+        host.managed.join("old.container"),
+        host.generator.join("old.container"),
+    )
+    .expect("top-level copy");
+    host.take_log();
+
+    host.apply_initd(&v2, &v2_rev);
+
+    let log = host.take_log();
+    assert!(!host.managed.join("old.container").exists());
+    assert!(!host.generator.join("old.container").exists());
+    assert!(log.contains("stop old.service"), "{log}");
+}
+
+#[test]
 fn foreign_container_next_to_the_managed_root_is_untouched() {
     let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
     let host = Host::new();

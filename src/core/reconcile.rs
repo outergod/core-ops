@@ -190,7 +190,15 @@ pub fn reconcile_apply(deps: &ReconcileDependencies<'_>) -> Result<ApplyResult, 
         template_instance_dispositions(&desired, &observed, deps.restart_template_instances);
 
     if !plan.actions.is_empty() {
-        (deps.apply_plan)(&plan, &desired)?;
+        // Blocked workloads run from a foreign file. They have no plan
+        // actions, and leaving them out of the desired state apply sees keeps
+        // blanket cleanups, such as stopping services before a mount is
+        // removed, away from them too.
+        let mut apply_desired = desired.clone();
+        apply_desired
+            .workloads
+            .retain(|w| !observed.foreign.blocked.contains_key(&w.systemd_unit_name));
+        (deps.apply_plan)(&plan, &apply_desired)?;
     }
 
     let observed_after = (deps.read_observed)(&desired)?;

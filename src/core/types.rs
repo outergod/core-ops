@@ -272,6 +272,10 @@ pub struct ForeignQuadlets {
     /// Files an earlier release wrote that are no longer desired
     /// (quadlet-artifacts/Leftovers of earlier releases).
     pub leftovers: BTreeMap<String, String>,
+    /// Top-level copies of baseline-owned artifacts that are no longer
+    /// desired but also exist in the Quadlet directory, as an interrupted
+    /// adoption leaves them; removed together with the managed copy.
+    pub leftover_copies: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
