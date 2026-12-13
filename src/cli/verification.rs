@@ -2018,6 +2018,10 @@ fn prepare_runtime_bindings(
 
     guest_boundary.copy_to_guest(guest, &core_ops_binary, &remote_binary, false, true)?;
     guest_boundary.copy_to_guest(guest, &local_repo, &remote_repo_parent, true, false)?;
+    // The shipped units land in {remote_root}/systemd for scenarios that
+    // install them the way the README does.
+    let shipped_units = Path::new(env!("CARGO_MANIFEST_DIR")).join("systemd");
+    guest_boundary.copy_to_guest(guest, &shipped_units, &remote_root, true, false)?;
 
     Ok(PreparedRuntimeBindings {
         bindings: VerificationRuntimeBindings {

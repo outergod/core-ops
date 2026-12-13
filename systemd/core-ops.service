@@ -13,7 +13,7 @@ Type=oneshot
 # Environment=CORE_OPS_QUADLET_DIR=/etc/containers/systemd
 # Environment=CORE_OPS_STATE_FILE=/var/lib/core-ops/status.json
 # Environment=CORE_OPS_AUDIT_DIR=/var/log/core-ops
-ExecStart=/usr/bin/core-ops agent
+ExecStart=/usr/local/bin/core-ops agent
 
 [Install]
 WantedBy=multi-user.target

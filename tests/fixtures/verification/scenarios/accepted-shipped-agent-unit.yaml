@@ -1,0 +1,103 @@
+scenario_id: accepted-shipped-agent-unit
+title: The shipped core-ops.service runs the agent from the README install path
+description: The binary and the shipped `core-ops.service` are installed exactly as the README documents, to `/usr/local/bin/core-ops` and `/etc/systemd/system/core-ops.service`. Starting the unit after `core-ops init` reconciles the recorded revision, and after a forced `init` of the next revision a second start reconciles that one too.
+scenario_classes:
+  - regression_detection
+source: accepted
+behavioral_claim: '`systemctl start core-ops.service` with the shipped unit finishes with `Result=success` on a host installed per the README, and the agent it runs converges the recorded revision: `probe-a.service` is active after the first run, and after `init agent-v2 --force` the second run replaces it with `probe-b.service`.'
+rationale: Permanent regression guard for the agent-unit-local-bin fix. The shipped unit ran `/usr/bin/core-ops`, which a README install never creates and which Fedora CoreOS cannot hold, so every agent run failed with `203/EXEC`. With that unit the start steps fail with `Result=exit-code`. cargo test only checks that the unit text matches the README; it cannot show that systemd starts the agent.
+environment:
+  profile: single-blessed-vm
+fixtures:
+  repo_fixture: tests/fixtures/verification/repos/agent-unit-history
+  revision_under_test: agent-v2
+  repository_evolution:
+    history_fixture: tests/fixtures/verification/repos/agent-unit-history
+    revisions:
+      - agent-v1
+      - agent-v2
+    states:
+      - valid
+      - valid
+    transition_expectations:
+      - starting the shipped unit after init of agent-v1 succeeds and leaves probe-a.service active
+      - starting it again after a forced init of agent-v2 succeeds and replaces probe-a.service with probe-b.service
+steps:
+  - step_id: boot
+    step_type: boot
+    target: guest
+
+  # The agent selects hosts/<hostname>, so the guest takes the fixture's host name.
+  - step_id: install-shipped
+    step_type: guest_command
+    target: guest
+    command: 'set -e; run=$(ls -d /var/tmp/core-ops-verify/*/ | head -n1); sudo hostnamectl set-hostname test-vm; sudo install -m 0755 "${run}bin/core-ops" /usr/local/bin/core-ops; sudo install -m 0644 "${run}systemd/core-ops.service" /etc/systemd/system/core-ops.service; sudo systemctl daemon-reload; grep ^ExecStart= /etc/systemd/system/core-ops.service'
+
+  - step_id: init-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: agent-v1
+  - step_id: start-v1
+    step_type: guest_command
+    target: guest
+    command: 'sudo systemctl start core-ops.service; systemctl show -p Result -p ExecMainStatus core-ops.service; sudo journalctl -u core-ops.service --no-pager -n 30; test "$(systemctl show -p Result --value core-ops.service)" = success'
+  - step_id: v1-converged
+    step_type: guest_command
+    target: guest
+    command: 'systemctl is-active probe-a.service'
+
+  - step_id: init-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: agent-v2
+      force: true
+  - step_id: start-v2
+    step_type: guest_command
+    target: guest
+    command: 'sudo systemctl start core-ops.service; systemctl show -p Result -p ExecMainStatus core-ops.service; sudo journalctl -u core-ops.service --no-pager -n 30; test "$(systemctl show -p Result --value core-ops.service)" = success'
+  - step_id: v2-converged
+    step_type: guest_command
+    target: guest
+    command: 'systemctl is-active probe-b.service && test ! -e /etc/systemd/system/probe-a.service'
+assertions:
+  - assertion_id: install-shipped-succeeded
+    assertion_type: step_exit_code_is
+    target: install-shipped
+    expected_state: "0"
+    failure_message: Installing the binary and the shipped core-ops.service at the README locations failed.
+  - assertion_id: init-v1-succeeded
+    assertion_type: step_exit_code_is
+    target: init-v1
+    expected_state: "0"
+    failure_message: Init of agent-v1 did not exit successfully.
+  - assertion_id: start-v1-succeeded
+    assertion_type: step_exit_code_is
+    target: start-v1
+    expected_state: "0"
+    failure_message: Starting the shipped core-ops.service did not finish with Result=success (203/EXEC means ExecStart names a path the README install does not create).
+  - assertion_id: v1-converged
+    assertion_type: step_exit_code_is
+    target: v1-converged
+    expected_state: "0"
+    failure_message: probe-a.service was not active after the agent run started by core-ops.service.
+  - assertion_id: init-v2-succeeded
+    assertion_type: step_exit_code_is
+    target: init-v2
+    expected_state: "0"
+    failure_message: Forced init of agent-v2 did not exit successfully.
+  - assertion_id: start-v2-succeeded
+    assertion_type: step_exit_code_is
+    target: start-v2
+    expected_state: "0"
+    failure_message: The second start of the shipped core-ops.service did not finish with Result=success.
+  - assertion_id: v2-converged
+    assertion_type: step_exit_code_is
+    target: v2-converged
+    expected_state: "0"
+    failure_message: probe-b.service was not active, or probe-a.service survived, after the second agent run.
