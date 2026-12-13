@@ -1,0 +1,21 @@
+# Tasks
+
+## 1. Unit
+
+- [x] 1.1 Change `ExecStart=` in `systemd/core-ops.service` to `/usr/local/bin/core-ops agent`. Verify with `grep -n ExecStart systemd/core-ops.service` and `systemd-analyze verify systemd/core-ops.service` (no errors about the unit itself).
+- [x] 1.2 In `tests/integration/test_systemd_units.rs`, assert the exact `ExecStart=/usr/local/bin/core-ops agent` line, and add a test that extracts the target of `install -m 0755 core-ops-linux-<arch> ...` from `README.md` and asserts the unit's `ExecStart=` starts with it (design D2). Verify the test fails against the old unit and passes against the new one.
+
+## 2. VM scenario
+
+- [x] 2.1 Exemption: no accepted VM scenario. The VM harness runs `core-ops` directly and never starts the shipped unit (design Context), so a scenario would not exercise this change. The README/unit agreement test (1.2) is the regression guard. Record this exemption in the PR description.
+
+## 3. Gates
+
+- [x] 3.1 Run `cargo test` and verify it passes.
+- [x] 3.2 Run `cargo clippy --all-targets -- -D warnings` and verify it reports no warnings.
+- [x] 3.3 Run `nix develop -c openspec validate agent-unit-local-bin --strict` and verify the change is valid.
+
+## Workflow follow-up
+
+- Run `openspec archive agent-unit-local-bin` in the PR, then `cargo run --bin core-ops-release -- prepare --base-ref origin/master` followed by `validate`.
+- Consider a follow-up so the VM harness installs and starts the shipped `core-ops.service`/`core-ops.timer`, covering the unit end to end.

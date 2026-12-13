@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on Keep a Changelog, and this project uses semantic
 versioning for public release policy decisions.
 
+## [4.1.2] - 2026-12-13
+
+### Changed
+
+- The shipped `core-ops.service` now runs `/usr/local/bin/core-ops agent`, the install path the README documents, instead of `/usr/bin/core-ops`, which does not exist on Fedora CoreOS and made every agent run fail with `203/EXEC`.
+
 ## [4.1.1] - 2026-12-13
 
 ### Changed

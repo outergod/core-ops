@@ -33,7 +33,32 @@ fn systemd_service_does_not_reference_removed_flags() {
         "core-ops.service must not reference removed --rev flag"
     );
     assert!(
-        contents.contains("core-ops agent"),
-        "core-ops.service ExecStart must invoke 'core-ops agent'"
+        contents
+            .lines()
+            .any(|line| line == "ExecStart=/usr/local/bin/core-ops agent"),
+        "core-ops.service ExecStart must be '/usr/local/bin/core-ops agent'"
+    );
+}
+
+#[test]
+fn systemd_service_exec_start_matches_readme_install_path() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let readme = std::fs::read_to_string(root.join("README.md")).expect("read README.md");
+    let service = std::fs::read_to_string(root.join("systemd/core-ops.service"))
+        .expect("read core-ops.service");
+
+    let install_path = readme
+        .lines()
+        .find_map(|line| line.strip_prefix("install -m 0755 core-ops-linux-<arch> "))
+        .expect("README must document 'install -m 0755 core-ops-linux-<arch> <path>'")
+        .trim();
+    let exec_start = service
+        .lines()
+        .find_map(|line| line.strip_prefix("ExecStart="))
+        .expect("core-ops.service must have an ExecStart= line");
+
+    assert!(
+        exec_start.starts_with(&format!("{install_path} ")),
+        "core-ops.service ExecStart '{exec_start}' must run the README install path '{install_path}'"
     );
 }
