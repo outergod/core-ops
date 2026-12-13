@@ -1,0 +1,8 @@
+[Unit]
+Description=Verification native service that replaces probe-a after the second agent run
+
+[Service]
+ExecStart=/usr/bin/sleep infinity
+
+[Install]
+WantedBy=multi-user.target

@@ -7,7 +7,9 @@
 
 ## 2. VM scenario
 
-- [x] 2.1 Exemption: no accepted VM scenario. The VM harness runs `core-ops` directly and never starts the shipped unit (design Context), so a scenario would not exercise this change. The README/unit agreement test (1.2) is the regression guard. Record this exemption in the PR description.
+- [x] 2.1 Copy the repository's `systemd/` directory into the guest run directory in the VM harness (`prepare_runtime_bindings`, design D3).
+- [x] 2.2 Add the history fixture `tests/fixtures/verification/repos/agent-unit-history/` (`agent-v1`, `agent-v2`) and the accepted regression scenario `accepted-shipped-agent-unit.yaml`, which installs the binary and the shipped unit at the README locations and starts `core-ops.service` for each revision.
+- [x] 2.3 Run the scenario on a live VM: it passes with the fixed unit and fails with the old `/usr/bin/core-ops` unit.
 
 ## 3. Gates
 
@@ -18,4 +20,3 @@
 ## Workflow follow-up
 
 - Run `openspec archive agent-unit-local-bin` in the PR, then `cargo run --bin core-ops-release -- prepare --base-ref origin/master` followed by `validate`.
-- Consider a follow-up so the VM harness installs and starts the shipped `core-ops.service`/`core-ops.timer`, covering the unit end to end.

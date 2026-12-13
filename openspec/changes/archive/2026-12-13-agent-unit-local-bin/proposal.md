@@ -24,7 +24,8 @@ None.
 
 - `systemd/core-ops.service` (shipped input, included in release bundles).
 - `tests/integration/test_systemd_units.rs`: pin the full `ExecStart=` line and its agreement with the README install command.
-- No change to the binary, the README or `core-ops.timer`.
+- `src/cli/verification.rs`: the VM harness copies the shipped units to the guest; new accepted scenario `accepted-shipped-agent-unit` and fixture `agent-unit-history`.
+- No change to the controller's behavior, the README or `core-ops.timer`.
 
 ## Release
 

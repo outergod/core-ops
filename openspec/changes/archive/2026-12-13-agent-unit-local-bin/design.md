@@ -12,7 +12,6 @@ See proposal.md (Why). The release workflow copies `systemd/core-ops.service` un
 
 **Non-Goals:**
 - **Packaging** (RPM, sysext) that installs to `/usr/bin`. Not offered today. Such a package would ship its own unit.
-- **Running the shipped unit in the VM harness.** Worth doing, but it changes the harness's install procedure; tracked separately.
 
 ## Decisions
 
@@ -22,6 +21,10 @@ See proposal.md (Why). The release workflow copies `systemd/core-ops.service` un
 
 ### D2. Pin the agreement in a test
 Extend `tests/integration/test_systemd_units.rs` to read the README install command's target path and assert that the unit's `ExecStart=` starts with it.
+
+### D3. Start the shipped unit in a VM scenario
+The text check cannot show that systemd starts the agent, and AGENTS.md exempts only changes without host-visible behavior. The harness copies the repository's `systemd/` directory into the guest run directory next to the binary. The accepted regression scenario `accepted-shipped-agent-unit` installs both at the README locations, sets the hostname to the fixture's host, and asserts that `systemctl start core-ops.service` ends with `Result=success` and that the agent converged each revision of `agent-unit-history`. With the old unit it fails with `203/EXEC`.
+- *Alternative*: inline the unit in the scenario's `guest_command`. Rejected: it would test a copy that can drift from the shipped file.
 
 ## Risks / Trade-offs
 
