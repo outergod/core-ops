@@ -532,6 +532,8 @@ pub fn template_instance_dispositions(
     }
     affected
         .into_iter()
+        // A blocked template's instances run from the foreign file.
+        .filter(|(template, _)| !observed.foreign.blocked.contains_key(template))
         .filter_map(|(template, disposition)| {
             let units = observed.template_instances.get(&template)?;
             let notes = units

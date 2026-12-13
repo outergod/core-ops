@@ -1027,6 +1027,29 @@ fn desired_template_without_instances_is_not_verified_and_converges() {
     assert_eq!(convergence.status, ConvergenceStatus::Success);
 }
 
+#[test]
+fn blocked_template_fails_verification() {
+    let desired = desired_state(vec![workload(
+        "site-build@",
+        QuadletType::Container,
+        "site-build@.container",
+    )]);
+    let mut observed = observed_state(Vec::new());
+    observed.foreign.blocked.insert(
+        "site-build@.container".to_string(),
+        "shadowed by /etc/containers/systemd/site-build@.container; rerun with --adopt"
+            .to_string(),
+    );
+
+    let results = verify_state(&desired, &observed);
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].status, VerificationStatus::Failure);
+
+    let history = vec![build_retry_observation(1, &results)];
+    let convergence = evaluate_convergence(&desired, &observed, &history, 3);
+    assert_ne!(convergence.status, ConvergenceStatus::Success);
+}
+
 // ── On-demand units (unit-activation) ──
 
 fn unit_source(name: &str, quadlet_type: QuadletType, contents: &str) -> Workload {

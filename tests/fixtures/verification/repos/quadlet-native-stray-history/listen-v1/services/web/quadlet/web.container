@@ -1,0 +1,15 @@
+[Unit]
+Description=Stray native unit regression workload (socket-activated)
+After=web.socket
+Wants=web.socket
+
+[Container]
+Image=docker.io/library/caddy:2.10.2-alpine
+ContainerName=web
+
+[Service]
+Restart=on-failure
+Sockets=web.socket
+
+[Install]
+WantedBy=default.target

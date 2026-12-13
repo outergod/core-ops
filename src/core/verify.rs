@@ -30,10 +30,17 @@ pub fn verify_state(desired: &DesiredState, observed: &ObservedState) -> Vec<Ver
         .workloads
         .iter()
         .filter(|workload| {
-            !matches!(
-                workload.quadlet_type,
-                QuadletType::SocketDropIn | QuadletType::ConfigFile
-            ) && !is_template_unit_file(&workload.systemd_unit_name)
+            // A blocked template must still fail verification, or a run that
+            // wrote nothing would count as applied and seed the ownership
+            // baseline with it.
+            observed
+                .foreign
+                .blocked
+                .contains_key(&workload.systemd_unit_name)
+                || (!matches!(
+                    workload.quadlet_type,
+                    QuadletType::SocketDropIn | QuadletType::ConfigFile
+                ) && !is_template_unit_file(&workload.systemd_unit_name))
         })
         .map(|workload| {
             let unit_name = systemd_unit_for_quadlet_file(&workload.systemd_unit_name);

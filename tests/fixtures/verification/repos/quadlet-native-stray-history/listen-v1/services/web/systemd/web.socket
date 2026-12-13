@@ -1,0 +1,10 @@
+[Unit]
+Description=Stray native unit regression socket
+
+[Socket]
+ListenStream=18090
+FileDescriptorName=web
+Service=web.service
+
+[Install]
+WantedBy=sockets.target

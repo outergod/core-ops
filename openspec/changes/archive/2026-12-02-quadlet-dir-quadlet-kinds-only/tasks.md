@@ -8,7 +8,7 @@
 
 ## 2. VM scenario
 
-- [x] 2.1 Record an exemption: no new VM scenario. The changed behavior is file observation, fully covered by integration tests against real directories, and the Quadlet generator already ignores the skipped files.
+- [x] 2.1 Add the accepted `regression_detection` scenario `accepted-quadlet-native-stray.yaml` over `quadlet-native-stray-history` (listen-v1, listen-v2): with a stray `web.socket` in the Quadlet directory, applying listen-v2 updates the real socket's listener and leaves the stray file byte-identical. Verify with `core-ops-verify run` on a VM.
 
 ## 3. Gates
 

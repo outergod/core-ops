@@ -1041,6 +1041,24 @@ fn changed_template_restarts_instances_only_with_the_flag() {
 }
 
 #[test]
+fn blocked_template_never_restarts_instances() {
+    let desired = desired_state(vec![template("[Container]\nImage=b\n")]);
+    let mut observed = with_instances(
+        observed_state(vec![template("[Container]\nImage=a\n")]),
+        TEMPLATE,
+        &[INSTANCE],
+    );
+    observed.foreign.blocked.insert(
+        TEMPLATE.to_string(),
+        format!("shadowed by /etc/containers/systemd/{TEMPLATE}; rerun with --adopt"),
+    );
+
+    assert!(template_instance_dispositions(&desired, &observed, true).is_empty());
+    let plan = plan_with_instance_restarts(&desired, &observed, true).expect("plan");
+    assert!(actions_of(&plan).is_empty(), "{:?}", actions_of(&plan));
+}
+
+#[test]
 fn unchanged_template_is_left_alone_with_the_flag() {
     let desired = desired_state(vec![template("[Container]\n")]);
     let observed = with_instances(
