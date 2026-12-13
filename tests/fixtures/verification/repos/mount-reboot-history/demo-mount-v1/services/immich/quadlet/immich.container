@@ -9,7 +9,6 @@ ContainerName=immich
 
 [Service]
 Restart=on-failure
-RequiresMountsFor=/var/lib/immich/media
 
 [Install]
 WantedBy=default.target

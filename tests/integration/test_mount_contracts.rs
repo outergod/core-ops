@@ -71,7 +71,7 @@ fn plan_includes_mount_units_dependency_semantics_and_prepare_path_actions() {
             Workload {
                 name: "immich".to_string(),
                 quadlet_type: QuadletType::Container,
-                quadlet_contents: "[Container]\nImage=immich\n[Service]\nRequiresMountsFor=/var/lib/immich/media\n[Unit]\nAfter=var-lib-immich-media.mount\nRequires=var-lib-immich-media.mount\n".to_string(),
+                quadlet_contents: "[Container]\nImage=immich\n\n# mount-dependencies: core-ops\n[Unit]\nRequiresMountsFor=/var/lib/immich/media\nAfter=var-lib-immich-media.mount\nRequires=var-lib-immich-media.mount\n".to_string(),
                 systemd_unit_name: "immich.container".to_string(),
                 enabled_state: EnabledState::Enabled,
                 restart_policy: RestartPolicy::Always,
@@ -149,7 +149,7 @@ fn plan_includes_automount_units_and_explicit_dependency_semantics() {
             Workload {
                 name: "immich".to_string(),
                 quadlet_type: QuadletType::Container,
-                quadlet_contents: "[Container]\nImage=immich\n[Service]\nRequiresMountsFor=/srv/immich/media\n[Unit]\nAfter=srv-immich-media.automount srv-immich-media.mount\nRequires=srv-immich-media.automount srv-immich-media.mount\n".to_string(),
+                quadlet_contents: "[Container]\nImage=immich\n\n# mount-dependencies: core-ops\n[Unit]\nRequiresMountsFor=/srv/immich/media\nAfter=srv-immich-media.automount srv-immich-media.mount\nRequires=srv-immich-media.automount srv-immich-media.mount\n".to_string(),
                 systemd_unit_name: "immich.container".to_string(),
                 enabled_state: EnabledState::Enabled,
                 restart_policy: RestartPolicy::Always,

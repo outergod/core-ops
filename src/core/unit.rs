@@ -159,22 +159,21 @@ pub fn apply_service_mount_dependencies(
     }
     result.push_str("\n# mount-dependencies: core-ops\n");
 
-    let requires_mounts_for = join_values(&edit.requires_mounts_for);
-    if !requires_mounts_for.is_empty() {
-        result.push_str("[Service]\n");
-        result.push_str(&format!("RequiresMountsFor={}\n", requires_mounts_for));
-    }
-
-    let after_units = join_values(&edit.after_units);
-    let requires_units = join_values(&edit.requires_units);
-    if !after_units.is_empty() || !requires_units.is_empty() {
+    // systemd honours all three only in [Unit]; under [Service] it ignores
+    // RequiresMountsFor= with an "Unknown key" warning.
+    let directives: Vec<String> = [
+        ("RequiresMountsFor", &edit.requires_mounts_for),
+        ("After", &edit.after_units),
+        ("Requires", &edit.requires_units),
+    ]
+    .into_iter()
+    .map(|(key, values)| (key, join_values(values)))
+    .filter(|(_, value)| !value.is_empty())
+    .map(|(key, value)| format!("{key}={value}\n"))
+    .collect();
+    if !directives.is_empty() {
         result.push_str("[Unit]\n");
-        if !after_units.is_empty() {
-            result.push_str(&format!("After={}\n", after_units));
-        }
-        if !requires_units.is_empty() {
-            result.push_str(&format!("Requires={}\n", requires_units));
-        }
+        result.push_str(&directives.concat());
     }
 
     result
@@ -188,10 +187,73 @@ fn join_values(values: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_installable_unit, is_template_unit_file, systemd_unit_for_quadlet_file,
-        template_instance_pattern,
+        apply_service_mount_dependencies, is_installable_unit, is_template_unit_file,
+        systemd_unit_for_quadlet_file, template_instance_pattern,
     };
-    use crate::core::types::QuadletType;
+    use crate::core::types::{QuadletType, ServiceDependencyEdit};
+
+    fn dependency_edit(mounts_for: &[&str], units: &[&str]) -> ServiceDependencyEdit {
+        let owned = |values: &[&str]| values.iter().map(|value| value.to_string()).collect();
+        ServiceDependencyEdit {
+            service_name: "immich".to_string(),
+            requires_mounts_for: owned(mounts_for),
+            after_units: owned(units),
+            requires_units: owned(units),
+        }
+    }
+
+    #[test]
+    fn mount_dependencies_render_in_a_single_unit_section() {
+        let edit = dependency_edit(
+            &["/srv/immich/media", "/srv/immich/media"],
+            &["srv-immich-media.mount", "srv-immich-media.automount"],
+        );
+        let rendered = apply_service_mount_dependencies("[Container]\nImage=immich\n", &edit);
+        assert_eq!(
+            rendered,
+            "[Container]\nImage=immich\n\n# mount-dependencies: core-ops\n[Unit]\n\
+             RequiresMountsFor=/srv/immich/media\n\
+             After=srv-immich-media.automount srv-immich-media.mount\n\
+             Requires=srv-immich-media.automount srv-immich-media.mount\n"
+        );
+    }
+
+    #[test]
+    fn mount_dependencies_with_only_paths_render_requires_mounts_for_under_unit() {
+        let rendered = apply_service_mount_dependencies(
+            "[Container]\nImage=immich\n",
+            &dependency_edit(&["/srv/immich/media"], &[]),
+        );
+        assert!(rendered.ends_with(
+            "# mount-dependencies: core-ops\n[Unit]\nRequiresMountsFor=/srv/immich/media\n"
+        ));
+        assert!(!rendered.contains("[Service]"));
+    }
+
+    #[test]
+    fn mount_dependencies_with_only_units_render_after_and_requires_under_unit() {
+        let rendered = apply_service_mount_dependencies(
+            "[Container]\nImage=immich\n",
+            &dependency_edit(&[], &["srv-immich-media.mount"]),
+        );
+        assert!(rendered.ends_with(
+            "# mount-dependencies: core-ops\n[Unit]\n\
+             After=srv-immich-media.mount\nRequires=srv-immich-media.mount\n"
+        ));
+        assert!(!rendered.contains("[Service]"));
+    }
+
+    #[test]
+    fn mount_dependencies_without_values_render_no_section_header() {
+        let rendered = apply_service_mount_dependencies(
+            "[Container]\nImage=immich\n",
+            &dependency_edit(&[], &[]),
+        );
+        assert_eq!(
+            rendered,
+            "[Container]\nImage=immich\n\n# mount-dependencies: core-ops\n"
+        );
+    }
 
     #[test]
     fn timer_wanted_by_timers_target_is_installable() {

@@ -114,11 +114,16 @@ A selected service SHALL reference a managed mount when any of its base `.contai
 - **THEN** no mount dependency is recorded and loading does not fail
 
 ### Requirement: Consumer dependency directives
-For each service that references managed mounts, core-ops SHALL append to every `.container` and `.pod` artifact of that service a line `# mount-dependencies: core-ops`, then `[Service]` with `RequiresMountsFor=` listing the referenced mounts' `Where=` paths, then `[Unit]` with `After=` and `Requires=` listing each referenced mount unit and, when automount is enabled, its automount unit. Values are de-duplicated, sorted and space-separated.
+For each service that references managed mounts, core-ops SHALL append to every `.container` and `.pod` artifact of that service a line `# mount-dependencies: core-ops`, then one `[Unit]` section and no other: `RequiresMountsFor=` lists the referenced mounts' `Where=` paths; `After=` and `Requires=` list each referenced mount unit and, with automount, its automount unit. Values are de-duplicated, sorted and space-separated.
 
 #### Scenario: Automount-backed consumer
 - **WHEN** service `immich` references managed mount `srv-immich-media` with automount enabled
-- **THEN** `immich.container` gains `RequiresMountsFor=/srv/immich/media` and `After=` and `Requires=` both set to `srv-immich-media.automount srv-immich-media.mount`
+- **THEN** `immich.container` gains, under `[Unit]`, `RequiresMountsFor=/srv/immich/media` and `After=` and `Requires=` both set to `srv-immich-media.automount srv-immich-media.mount`
+- **AND** the appended block contains no `[Service]` section
+
+#### Scenario: Path dependency is honoured by systemd
+- **WHEN** a consumer of managed mount `var-lib-immich-media` has been applied and systemd has reloaded its units
+- **THEN** the consumer's generated service reports `/var/lib/immich/media` in its `RequiresMountsFor` property and systemd logs no `Unknown key 'RequiresMountsFor'` warning for it
 
 ### Requirement: Mounts activate before consumers
 When managed mounts and their consumers are created in the same apply, core-ops SHALL write and activate the mount or automount unit before starting the consuming service.

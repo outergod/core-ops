@@ -137,9 +137,12 @@ fn reusable_mount_declarations_support_layered_native_overrides_and_service_depe
     assert!(alpha_service
         .quadlet_contents
         .contains("RequiresMountsFor=/var/lib/immich/media"));
-    assert!(alpha_service
-        .quadlet_contents
-        .contains("After=var-lib-immich-media.automount var-lib-immich-media.mount"));
+    assert!(alpha_service.quadlet_contents.ends_with(
+        "# mount-dependencies: core-ops\n[Unit]\n\
+         RequiresMountsFor=/var/lib/immich/media\n\
+         After=var-lib-immich-media.automount var-lib-immich-media.mount\n\
+         Requires=var-lib-immich-media.automount var-lib-immich-media.mount\n"
+    ));
 
     std::env::set_var("CORE_OPS_HOST", "beta");
     let beta = load_desired_state(repo.to_str().expect("repo str"), &rev).expect("load beta");
@@ -212,6 +215,63 @@ Id=immich-media
     let err =
         load_desired_state(repo.to_str().expect("repo str"), &rev).expect_err("invalid field");
     assert!(err.to_string().contains("unsupported X-CoreOps field"));
+}
+
+#[test]
+fn requires_mounts_for_resolves_to_the_same_mount_in_either_section() {
+    let _lock = path_lock().lock().unwrap_or_else(|err| err.into_inner());
+    let previous = std::env::var_os("CORE_OPS_HOST");
+    let _guard = HostGuard(previous);
+    std::env::set_var("CORE_OPS_HOST", "alpha");
+
+    // Author content and artifacts deployed by earlier versions carry
+    // RequiresMountsFor= under [Service]; detection ignores the section.
+    let dependencies = ["[Service]", "[Unit]"].map(|section| {
+        let repo = temp_repo();
+        let svc_quadlet = repo.join("services/immich/quadlet");
+        let svc_systemd = repo.join("services/immich/systemd");
+        std::fs::create_dir_all(&svc_quadlet).expect("service quadlet dir");
+        std::fs::create_dir_all(&svc_systemd).expect("service systemd dir");
+        std::fs::create_dir_all(repo.join("hosts/alpha")).expect("host dir");
+        std::fs::write(
+            svc_quadlet.join("immich.container"),
+            format!("[Container]\nImage=immich\n{section}\nRequiresMountsFor=/var/lib/immich/media\n"),
+        )
+        .expect("write artifact");
+        std::fs::write(
+            svc_systemd.join("var-lib-immich-media.mount"),
+            "[Mount]\nWhat=nas:/volume1/media\nWhere=/var/lib/immich/media\nType=nfs\n\n[X-CoreOps]\n",
+        )
+        .expect("write mount");
+        std::fs::write(
+            repo.join("hosts/alpha/host.yaml"),
+            "host: alpha\nservices:\n  - immich\n",
+        )
+        .expect("write host");
+        let rev = crate::integration::source_repo_support::git_init_commit(&repo);
+
+        let desired = load_desired_state(repo.to_str().expect("repo str"), &rev).expect("load");
+        let service = desired
+            .workloads
+            .iter()
+            .find(|workload| workload.systemd_unit_name == "immich.container")
+            .expect("service");
+        assert!(service.quadlet_contents.ends_with(
+            "# mount-dependencies: core-ops\n[Unit]\n\
+             RequiresMountsFor=/var/lib/immich/media\n\
+             After=var-lib-immich-media.mount\n\
+             Requires=var-lib-immich-media.mount\n"
+        ));
+        desired.mount_dependencies
+    });
+
+    assert_eq!(dependencies[0], dependencies[1]);
+    assert_eq!(dependencies[0].len(), 1);
+    assert_eq!(dependencies[0][0].service_name, "immich");
+    assert_eq!(
+        dependencies[0][0].mount_ids,
+        vec!["var-lib-immich-media".to_string()]
+    );
 }
 
 struct HostGuard(Option<std::ffi::OsString>);

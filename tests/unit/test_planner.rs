@@ -2307,3 +2307,67 @@ fn failed_on_demand_native_service_is_no_op() {
     assert_eq!(action.classification, DeterministicActionClass::NoOp);
     assert_eq!(action.reason, "on-demand unit's last run failed: exit-code");
 }
+
+// ── Mount dependencies move from [Service] to [Unit] (mount-management) ──
+
+const IMMICH_BASE: &str = "[Container]\nImage=immich\n";
+const LEGACY_MOUNT_BLOCK: &str = "\n# mount-dependencies: core-ops\n[Service]\n\
+     RequiresMountsFor=/var/lib/immich/media\n[Unit]\n\
+     After=var-lib-immich-media.mount\nRequires=var-lib-immich-media.mount\n";
+
+fn immich_mount_edit() -> core_ops::core::types::ServiceDependencyEdit {
+    core_ops::core::types::ServiceDependencyEdit {
+        service_name: "immich".to_string(),
+        requires_mounts_for: vec!["/var/lib/immich/media".to_string()],
+        after_units: vec!["var-lib-immich-media.mount".to_string()],
+        requires_units: vec!["var-lib-immich-media.mount".to_string()],
+    }
+}
+
+#[test]
+fn consumer_deployed_with_the_legacy_service_block_updates_once() {
+    let rendered = apply_service_mount_dependencies(IMMICH_BASE, &immich_mount_edit());
+    let legacy = format!("{IMMICH_BASE}{LEGACY_MOUNT_BLOCK}");
+    let desired = desired_state(vec![container("immich.container", &rendered)]);
+    let deployed = desired_state(vec![container("immich.container", &legacy)]);
+    let observed = observed_state(vec![container("immich.container", &legacy)]);
+
+    let desired_snapshot = build_desired_snapshot_from_state(&desired, "host:alpha");
+    let applied_snapshot = build_desired_snapshot_from_state(&deployed, "host:alpha");
+    let actual_snapshot = build_observed_snapshot(&observed, Some(&desired), "host:alpha");
+    let upgrade = plan_deterministic_reconciliation(
+        &desired_snapshot,
+        Some(&applied_snapshot),
+        &actual_snapshot,
+    )
+    .expect("deterministic plan");
+    let action = upgrade
+        .actions
+        .iter()
+        .find(|action| action.object_id == "immich.container")
+        .expect("action");
+    assert_eq!(action.classification, DeterministicActionClass::Update);
+    assert_eq!(
+        action.semantic_diff.keys().collect::<Vec<_>>(),
+        vec!["contents"]
+    );
+    // Only the generated block differs: both renderings share the authored
+    // part up to the marker.
+    let marker = "\n# mount-dependencies: core-ops\n";
+    assert_eq!(rendered.split_once(marker).unwrap().0, IMMICH_BASE);
+    assert_eq!(legacy.split_once(marker).unwrap().0, IMMICH_BASE);
+
+    let converged = observed_state(vec![container("immich.container", &rendered)]);
+    let converged_snapshot = build_observed_snapshot(&converged, Some(&desired), "host:alpha");
+    let replan = plan_deterministic_reconciliation(
+        &desired_snapshot,
+        Some(&desired_snapshot),
+        &converged_snapshot,
+    )
+    .expect("deterministic replan");
+    assert!(replan
+        .actions
+        .iter()
+        .all(|action| action.classification == DeterministicActionClass::NoOp));
+    assert!(plan(&desired, &converged).expect("plan").actions.is_empty());
+}

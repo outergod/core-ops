@@ -552,10 +552,8 @@ services/immich/
 [Container]
 Image=ghcr.io/immich-app/immich-server:release
 
-[Service]
-RequiresMountsFor=/var/lib/immich/media
-
 [Unit]
+RequiresMountsFor=/var/lib/immich/media
 After=var-lib-immich-media.automount var-lib-immich-media.mount
 Requires=var-lib-immich-media.automount var-lib-immich-media.mount
 ```
