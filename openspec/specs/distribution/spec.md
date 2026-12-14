@@ -7,17 +7,17 @@ Distribution covers how core-ops reaches outside operators: the public README en
 ## Requirements
 
 ### Requirement: Entrypoint README sections
-The repository root `README.md` SHALL be the project entrypoint. It SHALL contain the headings `# CoreOps`, `## What is CoreOps?`, `## Why CoreOps Exists`, `## What CoreOps Does`, `## What CoreOps Is Not`, `## Credibility`, `## Target Audience`, `## Supported Systems`, `## AI Authorship`, `## Minimal Trust Story`, `## Installation (Current Phase)` and `## Release & Verification Model`.
+The repository root `README.md` SHALL be the project entrypoint. It SHALL contain the headings `# CoreOps`, `## How it works`, `## Why CoreOps exists`, `## What CoreOps Is Not`, `## Real-world examples`, `## Quick start`, `### Supported systems`, `## Trust and release model`, `## AI Authorship`, `## Target audience`, `## License` and `## Further reading`, in this order. The text between the badges and `## How it works` SHALL introduce CoreOps and name `plan`, `apply` and `status`.
 
 #### Scenario: Required headings present
 - **WHEN** an evaluator opens `README.md`
-- **THEN** every listed heading is present, so the framing, goals, current capabilities, non-goals, audience, support boundary, authorship, trust story, installation and release model can each be found under a fixed heading
+- **THEN** every listed heading is present in the listed order, so the framing, architecture, goals, non-goals, examples, installation, support boundary, trust and release model, authorship and audience can each be found under a fixed heading
 
 ### Requirement: Entrypoint states support boundary
-The `## Supported Systems` section SHALL state that Fedora CoreOS is supported, that other systemd-based hosts are expected to work but are untested, and that non-systemd environments are unsupported. It SHALL also state that running CoreOps from a container is not a supported consumption method, because CoreOps operates directly on host-level systemd state.
+The `### Supported systems` section SHALL state that Fedora CoreOS is supported, that other systemd-based hosts are expected to work but are untested, and that non-systemd environments are unsupported. It SHALL also state that running CoreOps from a container is not a supported consumption method, because CoreOps operates directly on host-level systemd state.
 
 #### Scenario: Support classes and container mode
-- **WHEN** an evaluator reads `## Supported Systems`
+- **WHEN** an evaluator reads `### Supported systems`
 - **THEN** it contains `**Supported:** Fedora CoreOS`, `other systemd-based hosts (untested)` and `**Unsupported:** non-systemd environments`, and it states that running CoreOps from a container is not a supported consumption method
 
 ### Requirement: Entrypoint states non-goals
@@ -35,11 +35,11 @@ The `## AI Authorship` section SHALL state that CoreOps is developed with AI ass
 - **THEN** it discloses AI-assisted development and names the specification, test corpus and release gate as the source of behavioral guarantees
 
 ### Requirement: Entrypoint states minimal trust story
-The `## Minimal Trust Story` section SHALL state that CoreOps modifies host-level systemd and Quadlet artifacts in explicitly configured locations. It SHALL name plan output, apply and verification reports, persisted provenance and status, and release identity with changelog continuity as audit surfaces. It SHALL state that recovery happens through explicit reconciliation and retry/rollback.
+The `## Trust and release model` section SHALL state that CoreOps modifies host-level systemd and Quadlet artifacts in explicitly configured locations. It SHALL name plan output, apply and verification reports, persisted provenance and status, and release identity with changelog continuity as audit surfaces. It SHALL state that recovery happens through explicit reconciliation and retry/rollback.
 
 #### Scenario: Trust story content
 - **WHEN** an evaluator wants to know what CoreOps changes and how to audit or reverse it
-- **THEN** `## Minimal Trust Story` answers what is modified, which surfaces show what happened, and how recovery works
+- **THEN** `## Trust and release model` answers what is modified, which surfaces show what happened, and how recovery works
 
 ### Requirement: Entrypoint shows project logo
 `README.md` SHALL display the project logo from `docs/core-ops.svg` above the first section.
@@ -47,20 +47,6 @@ The `## Minimal Trust Story` section SHALL state that CoreOps modifies host-leve
 #### Scenario: Logo rendered
 - **WHEN** `README.md` is rendered
 - **THEN** it shows the image `docs/core-ops.svg` with alt text `CoreOps logo`, followed by the project tagline
-
-### Requirement: Credibility section shows live status badges
-The `## Credibility` section SHALL show three live badges: the CI workflow status (`actions/workflows/ci.yml/badge.svg`), the E2E gate workflow status (`actions/workflows/e2e-gate.yml/badge.svg`) and the latest published release version (`img.shields.io/github/v/release/`). The badges SHALL update without README edits.
-
-#### Scenario: Badges present
-- **WHEN** an evaluator reads `## Credibility`
-- **THEN** it contains the CI badge, the E2E gate badge and the latest-release badge, each linking to its workflow or to the latest release
-
-### Requirement: Credibility section lists published artifacts
-The `## Credibility` section SHALL contain a table listing every entry of `artifact_availability` in `tests/fixtures/distribution/release-metadata.json` (`x86_64 raw binary`, `aarch64 raw binary`, `x86_64 tar.gz + checksums`, `aarch64 tar.gz + checksums`) and the verification environment `fedora-coreos-self-hosted@2026-04-fcos`.
-
-#### Scenario: Artifact rows match the fixture
-- **WHEN** the README credibility table is compared with the release-metadata fixture
-- **THEN** every artifact the fixture lists appears in the README
 
 ### Requirement: Project is licensed AGPLv3+
 The project SHALL be distributed under the GNU Affero General Public License version 3 or later. The root `LICENSE` file SHALL state this, include the `AGPLv3+` short form and point to the full license text at gnu.org. `Cargo.toml` SHALL declare `license = "AGPL-3.0-or-later"`, and `README.md` SHALL contain a `## License` section that links to `LICENSE`.
@@ -91,38 +77,38 @@ The root `CHANGELOG.md` SHALL start with `# Changelog`, state that its format is
 - **THEN** it has the Keep a Changelog header, dated release sections from the current version down to `## [0.1.0]` (including `## [0.6.0]`), and no managed markers
 
 ### Requirement: README documents binary installation
-The `## Installation (Current Phase)` section SHALL name `x86_64` (`amd64`) and `aarch64` (`arm64`) as the distributed architectures and list the bundle contents. It SHALL give the commands `tar -xzf core-ops-linux-<arch>.tar.gz`, `install -m 0755 core-ops-linux-<arch> /usr/local/bin/core-ops`, and `install -m 0644` of `core-ops.service` and `core-ops.timer` into `/etc/systemd/system/`.
+The `## Quick start` section SHALL name `x86_64` (`amd64`) and `aarch64` (`arm64`) as the distributed architectures and list the bundle contents. It SHALL give the commands `tar -xzf core-ops-linux-<arch>.tar.gz`, `install -m 0755 core-ops-linux-<arch> /usr/local/bin/core-ops`, and `install -m 0644` of `core-ops.service` and `core-ops.timer` into `/etc/systemd/system/`.
 
 #### Scenario: Install sequence documented
-- **WHEN** an operator follows `## Installation (Current Phase)`
+- **WHEN** an operator follows `## Quick start`
 - **THEN** the section lists the bundle files and gives the extract and install commands for the binary and both unit files
 
 ### Requirement: README documents unattended timer setup
-The installation section SHALL document unattended execution through the canonical `core-ops.service` and `core-ops.timer` units: run `core-ops init <repository-url> <ref>` once, install both units, run `systemctl daemon-reload`, and run `systemctl enable --now core-ops.timer`. It SHALL point to `systemctl edit core-ops.service` for drop-in overrides.
+The `## Quick start` section SHALL document unattended execution through the canonical `core-ops.service` and `core-ops.timer` units: install both units, run `systemctl daemon-reload`, run `core-ops init <repository-url> <ref>` once, and run `systemctl enable --now core-ops.timer`. It SHALL point to `systemctl edit core-ops.service` for drop-in overrides.
 
 #### Scenario: Timer activation documented
 - **WHEN** an operator wants core-ops to run unattended
 - **THEN** the README gives the one-time `core-ops init` step followed by `systemctl enable --now core-ops.timer`
 
 ### Requirement: README documents a first-interaction check
-`README.md` SHALL contain a `## First Interaction` section that tells an installed operator to run `core-ops --version` and `core-ops status`. It SHALL state that a valid installation reports a build identity, exposes current system state and produces stable, inspectable output.
+The `## Quick start` section SHALL tell an installed operator to run `core-ops --version` and `core-ops status`. It SHALL state that a valid installation reports a build identity, exposes current system state and produces stable, inspectable output.
 
 #### Scenario: Smoke check after install
 - **WHEN** an operator has installed the binary
-- **THEN** `## First Interaction` gives the commands to run and the expected outcome
+- **THEN** `## Quick start` gives the commands to run and the expected outcome
 
 ### Requirement: README links the real-world examples
-`README.md` SHALL contain a `## Real-World Examples` section placed directly after `## First Interaction` and before `## Installation (Current Phase)`. It SHALL link each of the five example repositories `examples/01-caddy-whoami`, `examples/02-nextcloud`, `examples/03-immich`, `examples/04-traefik-authelia` and `examples/05-observability`, each with a one-line purpose statement.
+`README.md` SHALL contain a `## Real-world examples` section placed before `## Quick start`. It SHALL link each of the five example repositories `examples/01-caddy-whoami`, `examples/02-nextcloud`, `examples/03-immich`, `examples/04-traefik-authelia` and `examples/05-observability`, each with a one-line purpose statement.
 
 #### Scenario: Examples discoverable from the entrypoint
-- **WHEN** an evaluator reads `README.md` past `## First Interaction`
-- **THEN** the next section is `## Real-World Examples`, it links all five `examples/<NN-slug>` directories with a one-line purpose each, and `## Installation (Current Phase)` follows it
+- **WHEN** an evaluator reads `README.md` from the top
+- **THEN** `## Real-world examples` links all five `examples/<NN-slug>` directories with a one-line purpose each, and `## Quick start` follows it
 
 ### Requirement: README offers a no-init plan check
-The `## Real-World Examples` section SHALL give the command `core-ops plan --source-repo examples/01-caddy-whoami --host example` and state that it needs no prior `core-ops init` and writes nothing under `/var/lib/core-ops/`. The command uses the repository's `examples/` directory, which the release bundle does not contain.
+The `## Real-world examples` section SHALL give the command `core-ops plan --source-repo examples/01-caddy-whoami --host example` and state that it needs no prior `core-ops init` and writes nothing under `/var/lib/core-ops/`. The command uses the repository's `examples/` directory, which the release bundle does not contain.
 
 #### Scenario: Plan check documented
-- **WHEN** an evaluator reads `## Real-World Examples`
+- **WHEN** an evaluator reads `## Real-world examples`
 - **THEN** it gives `core-ops plan --source-repo examples/01-caddy-whoami --host example` and states that the command needs no prior `core-ops init` and writes nothing under `/var/lib/core-ops/`
 
 ### Requirement: Version output carries build identity
@@ -180,7 +166,7 @@ For each architecture, CI SHALL produce the raw binary `core-ops-linux-<arch>` a
 - **THEN** it contains `core-ops-linux-amd64`, `core-ops.service`, `core-ops.timer`, `LICENSE`, `CHANGELOG.md` and `README.md`
 
 ### Requirement: Release metadata workflow artifact
-Each per-architecture build SHALL write `release-metadata.json` with `latest_release_identity` (`v<Cargo.toml version>`), `release_gate_status` and `accepted_verification_status` (both `passed`), `artifact_availability`, `verification_environment` (`fedora-coreos-self-hosted@2026-04-fcos`) and `credibility_location` (`README.md#credibility`). It SHALL be generated, not copied from the test fixture.
+Each per-architecture build SHALL write `release-metadata.json` with `latest_release_identity` (`v<Cargo.toml version>`), `release_gate_status` and `accepted_verification_status` (both `passed`), `artifact_availability`, `verification_environment` (`fedora-coreos-self-hosted@2026-04-fcos`) and `credibility_location` (`README.md#trust-and-release-model`). It SHALL be generated, not copied from the test fixture.
 
 #### Scenario: Metadata for amd64
 - **WHEN** the amd64 build runs at version `3.0.0`
@@ -242,3 +228,31 @@ The E2E gate SHALL declare the expected environment name and version, and SHALL 
 #### Scenario: Runner drift
 - **WHEN** the runner reports a version marker different from the fixture's `2026-04-fcos`
 - **THEN** `validate-environment` exits non-zero and the gate fails
+
+### Requirement: README shows live status badges
+`README.md` SHALL show four badges directly below the tagline: the CI workflow status (`actions/workflows/ci.yml/badge.svg`), the E2E gate workflow status (`actions/workflows/e2e-gate.yml/badge.svg`), the latest published release version (`img.shields.io/github/v/release/`) and the license. The status and release badges SHALL update without README edits.
+
+#### Scenario: Badges present
+- **WHEN** an evaluator opens `README.md`
+- **THEN** the CI, E2E gate, latest-release and license badges appear before the introduction, each linking to its workflow, the latest release or `LICENSE`
+
+### Requirement: Trust and release model lists published artifacts
+The `## Trust and release model` section SHALL contain a table listing every entry of `artifact_availability` in `tests/fixtures/distribution/release-metadata.json` (`x86_64 raw binary`, `aarch64 raw binary`, `x86_64 tar.gz + checksums`, `aarch64 tar.gz + checksums`) and the verification environment `fedora-coreos-self-hosted@2026-04-fcos`.
+
+#### Scenario: Artifact rows match the fixture
+- **WHEN** the README artifact table is compared with the release-metadata fixture
+- **THEN** every artifact the fixture lists appears in the README
+
+### Requirement: README shows a recorded demo
+`README.md` SHALL embed `docs/assets/core-ops-demo.gif` before `## How it works` and link its source recording `docs/assets/core-ops-demo.cast` and the script `docs/record-demo.sh` that produces both. The recording SHALL show `core-ops plan`, `core-ops apply` and a converged `core-ops plan` of `examples/01-caddy-whoami` on a Fedora CoreOS host, with no operator-private hostnames, addresses or credentials.
+
+#### Scenario: Demo assets present
+- **WHEN** an evaluator opens `README.md`
+- **THEN** the demo GIF is shown above `## How it works`, and the linked cast and script exist in the repository
+
+### Requirement: README describes the release process
+The `## Trust and release model` section SHALL describe the release process: SemVer intent declared in archived OpenSpec changes, the version and changelog section that `core-ops-release prepare` derives and `core-ops-release validate` checks in the same pull request, and publication by CI on a push to `master`.
+
+#### Scenario: Release process content
+- **WHEN** an evaluator wants to know how a release is produced
+- **THEN** `## Trust and release model` names archived OpenSpec changes as the source of release intent and does not mention `changes/` fragments or `core-ops-release promote`

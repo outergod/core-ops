@@ -2,13 +2,14 @@
 
 Required stable sections:
 
-- What is CoreOps?
-- Why CoreOps Exists
+- How it works
+- Why CoreOps exists
 - What CoreOps Is Not
-- Credibility
-- Target Audience
-- Supported Systems
+- Real-world examples
+- Quick start
+- Supported systems
+- Trust and release model
 - AI Authorship
-- Minimal Trust Story
-- Installation (Current Phase)
-- Release & Verification Model
+- Target audience
+- License
+- Further reading

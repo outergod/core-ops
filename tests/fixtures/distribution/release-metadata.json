@@ -9,5 +9,5 @@
     "aarch64 tar.gz + checksums"
   ],
   "verification_environment": "fedora-coreos-self-hosted@2026-04-fcos",
-  "credibility_location": "README.md#credibility"
+  "credibility_location": "README.md#trust-and-release-model"
 }

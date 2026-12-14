@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on Keep a Changelog, and this project uses semantic
 versioning for public release policy decisions.
 
+## [5.0.1] - 2026-12-14
+
+### Changed
+
+- The README is reorganized around how CoreOps works, with a diagram and a recorded terminal demo, and describes the current release process.
+
 ## [5.0.0] - 2026-12-13
 
 ### Changed
