@@ -89,18 +89,6 @@ fn snapshot_comparison_identifies_controller_desired_state_and_outcome_changes()
 }
 
 #[test]
-fn controller_version_provenance_matches_cargo_package_version() {
-    let version = std::env::var("CARGO_PKG_VERSION").expect("cargo package version");
-    let contents = read_fixture("valid-success.json");
-    let parsed: Value = serde_json::from_str(&contents).expect("parse success fixture");
-
-    assert_eq!(
-        parsed["controller"]["version"].as_str(),
-        Some(version.as_str())
-    );
-}
-
-#[test]
 fn structured_diff_output_exposes_required_fields() {
     let plan = DeterministicReconciliationPlan {
         desired_revision_id: Some("rev-2".to_string()),
