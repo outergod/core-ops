@@ -55,6 +55,7 @@ fn observed_state(units: Vec<ObservedUnit>) -> ObservedState {
             hostname: "alpha".to_string(),
             os_id: "fedora".to_string(),
         }),
+        foreign: Default::default(),
     }
 }
 
@@ -417,6 +418,7 @@ fn apply_output_events_follow_phase_and_plan_order() {
                 )]
                 .into_iter()
                 .collect(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -426,6 +428,7 @@ fn apply_output_events_follow_phase_and_plan_order() {
                 reason: "dependency changed".to_string(),
                 dependency_context: vec!["alpha.service".to_string()],
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -435,6 +438,7 @@ fn apply_output_events_follow_phase_and_plan_order() {
                 reason: "no change".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
         ],
         drift_records: Vec::new(),
@@ -523,6 +527,7 @@ fn apply_output_uses_recovered_terminal_vocabulary_for_recovery_actions() {
             reason: "runtime reconciliation required: unit not active: failed".to_string(),
             dependency_context: Vec::new(),
             semantic_diff: Default::default(),
+            notes: Vec::new(),
         }],
         drift_records: Vec::new(),
         graph: SemanticDependencyGraph {
@@ -1022,6 +1027,29 @@ fn desired_template_without_instances_is_not_verified_and_converges() {
     assert_eq!(convergence.status, ConvergenceStatus::Success);
 }
 
+#[test]
+fn blocked_template_fails_verification() {
+    let desired = desired_state(vec![workload(
+        "site-build@",
+        QuadletType::Container,
+        "site-build@.container",
+    )]);
+    let mut observed = observed_state(Vec::new());
+    observed.foreign.blocked.insert(
+        "site-build@.container".to_string(),
+        "shadowed by /etc/containers/systemd/site-build@.container; rerun with --adopt"
+            .to_string(),
+    );
+
+    let results = verify_state(&desired, &observed);
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].status, VerificationStatus::Failure);
+
+    let history = vec![build_retry_observation(1, &results)];
+    let convergence = evaluate_convergence(&desired, &observed, &history, 3);
+    assert_ne!(convergence.status, ConvergenceStatus::Success);
+}
+
 // ── On-demand units (unit-activation) ──
 
 fn unit_source(name: &str, quadlet_type: QuadletType, contents: &str) -> Workload {
@@ -1474,4 +1502,43 @@ fn inactive_disabled_timer_keeps_its_activity_failure() {
     );
     assert_eq!(result.status, VerificationStatus::Failure);
     assert_eq!(result.details.as_deref(), Some("unit not active: Inactive"));
+}
+
+#[test]
+fn reconcile_apply_keeps_blocked_workloads_out_of_apply() {
+    use core_ops::core::reconcile::{reconcile_apply, ReconcileDependencies};
+    use core_ops::core::types::PlanActionType;
+    use std::cell::RefCell;
+
+    let desired = desired_state(vec![workload(
+        "alpha",
+        QuadletType::Container,
+        "alpha.container",
+    )]);
+    let mut observed = observed_state(Vec::new());
+    observed.workloads = vec![workload("srv-data", QuadletType::Mount, "srv-data.mount")];
+    observed.foreign.blocked.insert(
+        "alpha.container".to_string(),
+        "shadowed by /etc/containers/systemd/alpha.container; rerun with --adopt".to_string(),
+    );
+    let applied = RefCell::new(None);
+    let deps = ReconcileDependencies {
+        restart_template_instances: false,
+        load_desired: &|| Ok(desired.clone()),
+        read_observed: &|_| Ok(observed.clone()),
+        apply_plan: &|plan, desired| {
+            *applied.borrow_mut() = Some((plan.actions.clone(), desired.workloads.clone()));
+            Ok(())
+        },
+    };
+
+    reconcile_apply(&deps).expect("reconcile");
+
+    let (actions, workloads) = applied.into_inner().expect("apply ran");
+    assert!(
+        actions.iter().any(|a| a.action_type == PlanActionType::RemoveQuadlet
+            && a.target == "srv-data.mount"),
+        "{actions:?}"
+    );
+    assert!(workloads.is_empty(), "{workloads:?}");
 }

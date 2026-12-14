@@ -144,7 +144,7 @@ fn reconcile_apply_converges_to_desired_state() {
     std::env::set_var("PATH", new_path);
     let _guard = PathGuard { previous: old_path };
 
-    let host_quadlets = temp_dir("core_ops_host");
+    let host_quadlets = temp_dir("core_ops_host").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
 
     let deps = ReconcileDependencies {
@@ -184,7 +184,7 @@ fn reconcile_apply_starts_inactive_unit_when_runtime_recovery_is_required() {
     std::env::set_var("PATH", new_path);
     let _guard = PathGuard { previous: old_path };
 
-    let host_quadlets = temp_dir("core_ops_host_recover_apply");
+    let host_quadlets = temp_dir("core_ops_host_recover_apply").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("create host quadlets");
     // Pre-staged content must match what init_alpha_repo writes byte-for-byte
     // so the planner sees the unit as already-converged and emits StartUnit
@@ -312,6 +312,7 @@ fn apply_output_reports_failed_blocked_and_skipped_objects() {
                 )]
                 .into_iter()
                 .collect(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -321,6 +322,7 @@ fn apply_output_reports_failed_blocked_and_skipped_objects() {
                 reason: "blocked prerequisite".to_string(),
                 dependency_context: vec!["gamma.service".to_string()],
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
             DeterministicPlannedAction {
                 template_instances: Vec::new(),
@@ -330,6 +332,7 @@ fn apply_output_reports_failed_blocked_and_skipped_objects() {
                 reason: "no change".to_string(),
                 dependency_context: Vec::new(),
                 semantic_diff: Default::default(),
+                notes: Vec::new(),
             },
         ],
         drift_records: vec![StructuredDriftRecord {
@@ -491,6 +494,7 @@ fn reconcile_native_unit(
                 template_instances: Default::default(),
                 last_reconcile_id: None,
                 host_info: None,
+                foreign: Default::default(),
             })
         },
         apply_plan: &|plan, _| {

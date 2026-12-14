@@ -103,7 +103,7 @@ fn verification_rules_accept_volume_inactive() {
     std::env::set_var("PATH", new_path);
     let _guard = PathGuard { previous: old_path };
 
-    let host_quadlets = temp.join("host_quadlets");
+    let host_quadlets = temp.join("host_quadlets").join("core-ops");
     fs::create_dir_all(&host_quadlets).expect("host quadlets");
     let systemd_units = temp.join("systemd_units");
     fs::create_dir_all(&systemd_units).expect("systemd units");

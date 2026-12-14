@@ -1,0 +1,118 @@
+scenario_id: accepted-quadlet-native-stray
+title: A stray native unit file in the Quadlet directory neither hides the real unit's change nor gets removed
+description: core-ops converges web.container and the native web.socket from listen-v1. Another tool then leaves a stray copy of web.socket, with the listen-v2 contents, in the Quadlet directory. Applying listen-v2 must update the real web.socket in the systemd unit directory and move its listener, and must leave the stray file exactly as it was.
+scenario_classes:
+  - regression_detection
+source: accepted
+behavioral_claim: 'A native unit file in the Quadlet directory is not observed state: the plan for a changed native socket of the same name reports it as the only update, apply moves the real socket to its new listener, and the stray file is neither rewritten nor removed.'
+rationale: Regression guard for quadlet-dir-quadlet-kinds-only (quadlet-artifacts Stray socket next to the real one). Before the change, the Quadlet directory scan read native unit files as observed state indexed by runtime unit name, so a stray web.socket collided with the real one and whether the socket was planned as changed depended on which file won the index. Only a real host shows the real socket's listener moving and the stray file surviving apply with real systemd.
+environment:
+  profile: single-blessed-vm
+fixtures:
+  repo_fixture: tests/fixtures/verification/repos/quadlet-native-stray-history
+  revision_under_test: listen-v2
+  repository_evolution:
+    history_fixture: tests/fixtures/verification/repos/quadlet-native-stray-history
+    revisions:
+      - listen-v1
+      - listen-v2
+    states:
+      - valid
+      - valid
+    transition_expectations:
+      - listen-v1 converges with web.socket listening on 18090
+      - a stray web.socket with the listen-v2 contents is placed in the Quadlet directory
+      - listen-v2 updates the real web.socket to 127.0.0.1:18091 and leaves the stray file untouched
+steps:
+  - step_id: boot
+    step_type: boot
+    target: guest
+  - step_id: init-listen-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: listen-v1
+  - step_id: apply-listen-v1
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: place-stray-socket
+    step_type: guest_command
+    target: guest
+    command: 'printf "[Unit]\nDescription=Stray native unit regression socket\n\n[Socket]\nListenStream=127.0.0.1:18091\nFileDescriptorName=web\nService=web.service\n\n[Install]\nWantedBy=sockets.target\n" | sudo tee /etc/containers/systemd/core-ops/web.socket && sudo sha256sum /etc/containers/systemd/core-ops/web.socket | sudo tee /var/tmp/stray-sha && systemctl is-active web.socket && ss -ltn | grep -qF :18090'
+  - step_id: init-listen-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: init
+      repository_source: fixture
+      revision: listen-v2
+      force: true
+  - step_id: plan-listen-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: plan
+      host: test-vm
+      mode: humane
+  - step_id: apply-listen-v2
+    step_type: coreops_action
+    target: guest
+    action:
+      action: apply
+      host: test-vm
+      mode: humane
+  - step_id: real-socket-updated
+    step_type: guest_command
+    target: guest
+    command: "sudo sh -lc 'grep -qx ListenStream=127.0.0.1:18091 /etc/systemd/system/web.socket && systemctl is-active web.socket && ss -ltn | grep -qF 127.0.0.1:18091 && ! ss -ltn | grep -qE \":18090[[:space:]]\"'"
+  - step_id: stray-untouched
+    step_type: guest_command
+    target: guest
+    command: 'sudo sha256sum --check /var/tmp/stray-sha'
+assertions:
+  - assertion_id: init-listen-v1-succeeded
+    assertion_type: step_exit_code_is
+    target: init-listen-v1
+    expected_state: "0"
+    failure_message: Init of listen-v1 did not exit successfully.
+  - assertion_id: apply-listen-v1-converged
+    assertion_type: step_stdout_contains
+    target: apply-listen-v1
+    expected_state: "Outcome: converged"
+    failure_message: Initial apply did not report converged outcome.
+  - assertion_id: place-stray-socket-succeeded
+    assertion_type: step_exit_code_is
+    target: place-stray-socket
+    expected_state: "0"
+    failure_message: Could not place the stray web.socket, or web.socket was not listening on 18090 after listen-v1 (scenario precondition).
+  - assertion_id: init-listen-v2-succeeded
+    assertion_type: step_exit_code_is
+    target: init-listen-v2
+    expected_state: "0"
+    failure_message: Init of listen-v2 did not exit successfully.
+  - assertion_id: plan-listen-v2-socket-only-update
+    assertion_type: step_stdout_contains
+    target: plan-listen-v2
+    expected_state: "\n1 update • 1 unchanged\n"
+    failure_message: The plan did not report the real web.socket as the only update; the stray copy in the Quadlet directory was read as observed state.
+  - assertion_id: apply-listen-v2-converged
+    assertion_type: step_stdout_contains
+    target: apply-listen-v2
+    expected_state: "Outcome: converged"
+    failure_message: Apply of listen-v2 did not report converged outcome.
+  - assertion_id: real-socket-updated
+    assertion_type: step_exit_code_is
+    target: real-socket-updated
+    expected_state: "0"
+    failure_message: The real web.socket was not rewritten to, or is not listening on, 127.0.0.1:18091 only.
+  - assertion_id: stray-untouched
+    assertion_type: step_exit_code_is
+    target: stray-untouched
+    expected_state: "0"
+    failure_message: Apply rewrote or removed the stray web.socket in the Quadlet directory.

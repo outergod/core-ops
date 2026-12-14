@@ -40,7 +40,7 @@ fn execution_plan_preserves_step_order_and_default_timeouts() {
     );
     assert_eq!(
         plan.step_sequence[2].command_or_action.as_deref(),
-        Some("sudo core-ops apply --host test-vm --quadlet-dir /etc/containers/systemd --systemd-unit-dir /etc/systemd/system")
+        Some("sudo core-ops apply --host test-vm --quadlet-dir /etc/containers/systemd/core-ops --systemd-unit-dir /etc/systemd/system")
     );
 }
 
@@ -96,6 +96,7 @@ fn execution_plan_renders_supported_command_surfaces_for_public_interfaces() {
                 mode: Some("json".to_string()),
                 output_contract: Some("machine-readable".to_string()),
                 force: false,
+                adopt: false,
             }),
             command: None,
             legacy_command_or_action: None,
@@ -115,6 +116,7 @@ fn execution_plan_renders_supported_command_surfaces_for_public_interfaces() {
                 mode: None,
                 output_contract: None,
                 force: false,
+                adopt: false,
             }),
             command: None,
             legacy_command_or_action: None,
@@ -134,6 +136,7 @@ fn execution_plan_renders_supported_command_surfaces_for_public_interfaces() {
                 mode: None,
                 output_contract: None,
                 force: false,
+                adopt: false,
             }),
             command: None,
             legacy_command_or_action: None,
@@ -156,7 +159,7 @@ fn execution_plan_renders_supported_command_surfaces_for_public_interfaces() {
     assert_eq!(
         plan.step_sequence[0].command_or_action.as_deref(),
         Some(
-            "sudo core-ops plan --quadlet-dir /etc/containers/systemd --systemd-unit-dir /etc/systemd/system --json"
+            "sudo core-ops plan --quadlet-dir /etc/containers/systemd/core-ops --systemd-unit-dir /etc/systemd/system --json"
         )
     );
     assert_eq!(
@@ -166,7 +169,7 @@ fn execution_plan_renders_supported_command_surfaces_for_public_interfaces() {
     assert_eq!(
         plan.step_sequence[2].command_or_action.as_deref(),
         Some(
-            "sudo core-ops agent --quadlet-dir /etc/containers/systemd --systemd-unit-dir /etc/systemd/system"
+            "sudo core-ops agent --quadlet-dir /etc/containers/systemd/core-ops --systemd-unit-dir /etc/systemd/system"
         )
     );
 }
@@ -249,4 +252,48 @@ fn usable_ipv4_validation_rejects_unspecified_addresses() {
     assert!(is_usable_ipv4("192.0.2.10"));
     assert!(!is_usable_ipv4("0.0.0.0"));
     assert!(!is_usable_ipv4("not-an-ip"));
+}
+
+#[test]
+fn execution_plan_renders_adopt_for_apply_and_plan() {
+    let mut scenario = scenario_fixture();
+    scenario.steps = [VerificationCoreOpsActionKind::Apply, VerificationCoreOpsActionKind::Plan]
+        .into_iter()
+        .map(|action| VerificationScenarioStep {
+            step_id: format!("{action:?}"),
+            step_type: VerificationStepType::CoreopsAction,
+            target: VerificationStepTarget::Guest,
+            action: Some(VerificationCoreOpsAction {
+                action,
+                repository_source: String::new(),
+                revision: String::new(),
+                object: None,
+                host: Some("test-vm".to_string()),
+                mode: None,
+                output_contract: None,
+                force: false,
+                adopt: true,
+            }),
+            command: None,
+            legacy_command_or_action: None,
+            expected_exit_behavior: None,
+            timeout_override: None,
+        })
+        .collect();
+    scenario.assertions.clear();
+
+    let plan = build_execution_plan(&scenario, "run-adopt", VerificationRunMode::Local, None)
+        .expect("execution plan");
+
+    for (step, verb) in plan.step_sequence.iter().zip(["apply", "plan"]) {
+        assert_eq!(
+            step.command_or_action.as_deref(),
+            Some(
+                format!(
+                    "sudo core-ops {verb} --host test-vm --quadlet-dir /etc/containers/systemd/core-ops --systemd-unit-dir /etc/systemd/system --adopt"
+                )
+                .as_str()
+            )
+        );
+    }
 }

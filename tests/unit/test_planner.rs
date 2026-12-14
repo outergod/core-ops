@@ -69,6 +69,7 @@ fn observed_state(workloads: Vec<Workload>) -> ObservedState {
         template_instances: Default::default(),
         last_reconcile_id: None,
         host_info: None,
+        foreign: Default::default(),
     }
 }
 
@@ -1037,6 +1038,24 @@ fn changed_template_restarts_instances_only_with_the_flag() {
         restart_plan.actions[2].preconditions,
         vec![format!("template instance of {TEMPLATE}")]
     );
+}
+
+#[test]
+fn blocked_template_never_restarts_instances() {
+    let desired = desired_state(vec![template("[Container]\nImage=b\n")]);
+    let mut observed = with_instances(
+        observed_state(vec![template("[Container]\nImage=a\n")]),
+        TEMPLATE,
+        &[INSTANCE],
+    );
+    observed.foreign.blocked.insert(
+        TEMPLATE.to_string(),
+        format!("shadowed by /etc/containers/systemd/{TEMPLATE}; rerun with --adopt"),
+    );
+
+    assert!(template_instance_dispositions(&desired, &observed, true).is_empty());
+    let plan = plan_with_instance_restarts(&desired, &observed, true).expect("plan");
+    assert!(actions_of(&plan).is_empty(), "{:?}", actions_of(&plan));
 }
 
 #[test]

@@ -33,6 +33,7 @@ pub fn build_execution_plan(
                     .clone()
                     .unwrap_or_else(|| default_timeout_for_step(&timeouts, step.step_type)),
                 command_or_action: scenario.render_step_command(step, bindings)?,
+                expects_failure: step.expected_exit_behavior.as_deref() == Some("failure"),
             })
         })
         .collect::<Result<Vec<_>, crate::core::errors::CoreError>>()?;
