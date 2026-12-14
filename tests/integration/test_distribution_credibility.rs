@@ -16,7 +16,7 @@ fn credibility_surface_matches_release_metadata_fixture() {
     )
     .expect("parse release metadata");
 
-    assert!(readme.contains("## Credibility"));
+    assert!(readme.contains("## Trust and release model"));
     // Live badges replaced the static release identity, gate status, and verification status values
     assert!(readme.contains("actions/workflows/ci.yml/badge.svg"), "missing CI badge");
     assert!(readme.contains("actions/workflows/e2e-gate.yml/badge.svg"), "missing E2E gate badge");
@@ -34,8 +34,7 @@ fn credibility_snapshot_fixture_lists_stable_sections() {
     )
     .expect("read entrypoint snapshot");
 
-    assert!(contents.contains("Credibility"));
-    assert!(contents.contains("Installation (Current Phase)"));
-    assert!(contents.contains("Release & Verification Model"));
-    assert!(contents.contains("Supported Systems"));
+    assert!(contents.contains("Trust and release model"));
+    assert!(contents.contains("Quick start"));
+    assert!(contents.contains("Supported systems"));
 }

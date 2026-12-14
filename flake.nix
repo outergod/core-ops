@@ -62,6 +62,9 @@
           butane
           libvirt
           virt-manager
+          # README demo recording (`docs/record-demo.sh`).
+          asciinema
+          asciinema-agg
         ] ++ [
           rustToolchain
           rustAnalyzer
